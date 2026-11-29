@@ -25,6 +25,20 @@ $reviewedToolchainSources = @{
     'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
     'toolchain-versions.env' = '1f2fcb73e2704e78ed150c6703fa99ce4a386ebb78205f74678065da783ace92'
   }
+  # e6c41d0a (v0.2.38). The ct-review agent (an automated agent review, not a
+  # human one) read windows/toolchain-utils.ps1, windows/ensure-gcc.ps1 and
+  # windows/toolchain-versions.env in full at this commit on 2026-11-29, and
+  # the diff from d1bf1f06. ensure-gcc.ps1 is byte-identical. toolchain-utils.ps1
+  # adds and rewrites only PE import / delay-import and DLL-closure-audit
+  # functions: no new load-time statement, and Read-KeyValueFile, Assert-FileSha256, Get-WindowsTarExe
+  # and the helpers Ensure-Gcc reaches are unchanged. toolchain-versions.env
+  # only adds windows-aarch64, WiX and SDK BuildTools pins; the GCC_* pin this
+  # script checks is unchanged. No new download or execution on this path.
+  'e6c41d0ab7b5f85cb41059064320c787bc14ca6c' = [ordered]@{
+    'toolchain-utils.ps1' = 'ce7d25f4f564afbfd8a111167e2ca39596792805fd5ee3ca6bd91b3de6bd6e76'
+    'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
+    'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
+  }
 }
 if ($env:REPRO_ORIGIN -ne 'pin') {
   throw "The native SDK sources follow the fleet Reprobuild pin; setup-dev-env reported origin '$($env:REPRO_ORIGIN)'."
