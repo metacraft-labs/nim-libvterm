@@ -15,7 +15,10 @@ if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
 # Each file is executed (dot-sourced) or trusted as the compiler pin, so its
 # sha256 is bound by a review of that commit's file, keyed by the commit. A
 # pin bump therefore needs a new entry from someone who read the three files
-# at the new commit; never copy an entry forward under a new key. A commit
+# at the new commit. An entry is copied forward under a new key only when
+# all three files are byte-identical to a reviewed commit's, and it then
+# names that commit and who verified it (manager answer (1) of 2026-11-27,
+# metacraft-pm milestones/Single-Tool-Pins.milestones.org). A commit
 # with no entry fails closed here, before anything is downloaded.
 $reviewedToolchainSources = @{
   # d1bf1f06 (v0.2.34). Bound in cdcb85d (2026-11-25) as those files' sha256
@@ -35,6 +38,16 @@ $reviewedToolchainSources = @{
   # only adds windows-aarch64, WiX and SDK BuildTools pins; the GCC_* pin this
   # script checks is unchanged. No new download or execution on this path.
   'e6c41d0ab7b5f85cb41059064320c787bc14ca6c' = [ordered]@{
+    'toolchain-utils.ps1' = 'ce7d25f4f564afbfd8a111167e2ca39596792805fd5ee3ca6bd91b3de6bd6e76'
+    'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
+    'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
+  }
+  # 89a3b0f5 (v0.2.38): carried forward from reviewed rev e6c41d0a,
+  # byte-identical (verified by the ct-review agent, 2026-11-30). The three
+  # files have the same git blobs at both commits (48a3c7f1, fd8d61fe,
+  # d069e901), and the raw.githubusercontent bytes at 89a3b0f5 hash to the
+  # values below.
+  '89a3b0f57f7a95a832aff040c38c5ef065545d87' = [ordered]@{
     'toolchain-utils.ps1' = 'ce7d25f4f564afbfd8a111167e2ca39596792805fd5ee3ca6bd91b3de6bd6e76'
     'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
     'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
