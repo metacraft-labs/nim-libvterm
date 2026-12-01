@@ -43,20 +43,24 @@
 ##   materialise the runnable closure (each execute edge transitively
 ##   depends on its build edge).
 ##
-## **Compile flags.** Each test BUILD edge reproduces the repo's DEFAULT
-## matrix point — ``just test`` → ``test-orc`` → ``nim c … --mm:orc
-## -d:release --threads:on`` (see ``Justfile`` ``_matrix orc release on``
-## and ``nim-flags``). ``--path:src --path:tests`` is threaded via the
-## edge's ``paths:`` slot (also recorded with ``config.nims`` as input);
-## ``-d:release`` via ``defines:``; ``--mm:orc`` via ``mm:``;
+## **Compile flags.** ``just test`` runs ``test-orc``: every test file under
+## ``--mm:orc --threads:on`` in three compile modes, ``-d:release``,
+## ``-d:debug`` and ``-d:danger`` (``Justfile`` ``_matrix orc <mode> on`` and
+## ``nim-flags``). The graph reproduces all three: each test file gets one
+## BUILD + EXECUTE pair per mode (``testProfiles`` below), with its own binary
+## (``build/test-bin/<stem>`` for release, ``<stem>_debug`` and
+## ``<stem>_danger`` for the other two), its own action ids and therefore its
+## own nimcache. ``--path:src --path:tests`` is threaded via the edge's
+## ``paths:`` slot; the mode via ``defines:``; ``--mm:orc`` via ``mm:``;
 ## ``--threads:on`` via ``threadsOn`` (the wrapper's default). The
 ## ``--passC:-w`` from ``nim-flags`` (silence the vendored libvterm C
-## warnings) rides in via ``extraPassC:``. ``--styleCheck`` /
-## ``--skipParentCfg`` / ``--skipUserCfg`` are style/hermeticity switches
-## that don't affect the produced binary and aren't part of the typed
-## ``nim c`` surface, so they're omitted — the engine compile is already
-## hermetic (no parent/user cfg is read from the engine's work root) and
-## the corpus compiles + runs identically without them.
+## warnings) rides in via ``extraPassC:``. ``nim-flags`` also pass
+## ``--styleCheck:usages --styleCheck:error``: the engine compile reads the
+## repository-root ``config.nims`` (it does not pass ``--skipParentCfg``), and
+## that file turns the same style gate on for every compile in the checkout,
+## so a style violation fails these BUILD edges as it fails the ``Justfile``'s
+## ``nim c``. ``--skipParentCfg`` / ``--skipUserCfg`` are hermeticity switches
+## that don't affect the produced binary.
 ##
 ## **Per-test platform gating.** Every ``tests/*.nim`` test file compiles
 ## and runs to ``exit 0`` on this Linux host — NONE carries a
@@ -70,7 +74,7 @@
 ## extraction gates: the whole corpus is portable-and-runnable here and
 ## every edge is unconditionally in the graph. (Mirrors what the repo's
 ## own ``just test`` runs — the ``Justfile`` ``tests`` list is exactly
-## these 39 files; the two remaining ``tests/*.nim`` — ``test_helpers.nim``
+## these 43 files; the two remaining ``tests/*.nim`` — ``test_helpers.nim``
 ## and ``fixtures_jpeg_gif.nim`` — are IMPORTED helper modules with no
 ## ``suite``/``test`` body, not standalone tests, so they get no edge.)
 ##
@@ -122,7 +126,7 @@ type
     binary: string
 
 # The corpus — one entry per ``tests/test_*.nim`` standalone test file.
-# Mirrors the ``Justfile`` ``tests`` list one-for-one (39 files). Every
+# Mirrors the ``Justfile`` ``tests`` list one-for-one (43 files). Every
 # entry compiles + runs to exit 0 on this Linux host (see the module
 # docstring's platform-gating note), so there is a single unconditional
 # list — no per-OS partition.
@@ -155,6 +159,10 @@ const libvtermTestSpecs: seq[LibvtermTestSpec] = @[
     binary: "build/test-bin/test_modify_other_keys"),
   LibvtermTestSpec(source: "tests/test_mouse_protocol.nim",
     binary: "build/test-bin/test_mouse_protocol"),
+  LibvtermTestSpec(source: "tests/test_mouse_tracking.nim",
+    binary: "build/test-bin/test_mouse_tracking"),
+  LibvtermTestSpec(source: "tests/test_replies_to_queries.nim",
+    binary: "build/test-bin/test_replies_to_queries"),
   LibvtermTestSpec(source: "tests/test_state_mirror_pull_after_push.nim",
     binary: "build/test-bin/test_state_mirror_pull_after_push"),
   LibvtermTestSpec(source: "tests/test_image_registry.nim",
@@ -219,6 +227,20 @@ const libvtermTestSpecs: seq[LibvtermTestSpec] = @[
     binary: "build/test-bin/test_wide_glyph_continuation_cell"),
 ]
 
+type
+  LibvtermTestProfile = object
+    ## One compile mode of the Justfile's ``test-orc`` (``_matrix orc <mode>
+    ## on``). ``suffix`` keeps each mode's binary, action ids and nimcache
+    ## apart; release keeps the historical unsuffixed names.
+    define: string
+    suffix: string
+
+const testProfiles: seq[LibvtermTestProfile] = @[
+  LibvtermTestProfile(define: "release", suffix: ""),
+  LibvtermTestProfile(define: "debug", suffix: "_debug"),
+  LibvtermTestProfile(define: "danger", suffix: "_danger"),
+]
+
 package nim_libvterm:
   defaultToolProvisioning "path"
 
@@ -233,7 +255,8 @@ package nim_libvterm:
     # ``gcc >=12`` matches the workspace toolchain floor. Sufficient for
     # the path-mode resolver under ``nix develop``.
     "nim >=2.0"
-    # Original Justfile build/test cross-check command closure on all hosts.
+    # The command closure of the Justfile's direct ``nim`` recipes (``test-orc``
+    # and the rest of the matrix), which run in this environment on all hosts.
     "just >=1"
     "bash >=4"
     "mkdir"
@@ -259,11 +282,12 @@ package nim_libvterm:
     # test`` materialise the runnable closure (each execute edge
     # transitively depends on its build edge).
     #
-    # Compile flags reproduce the repo's default matrix point
-    # (``just test`` → ``_matrix orc release on``):
+    # Compile flags reproduce the repo's ``test-orc`` matrix points
+    # (``just test`` → ``_matrix orc {release,debug,danger} on``):
     #   * ``paths = @["src", "tests"]``  — ``--path:src --path:tests``
     #     (``config.nims`` also supplies these paths).
-    #   * ``defines = @["release"]``     — ``-d:release``.
+    #   * ``defines = @[profile.define]`` — ``-d:release`` / ``-d:debug`` /
+    #     ``-d:danger``, one edge pair per mode (``testProfiles``).
     #   * ``mm = "orc"``                 — ``--mm:orc``.
     #   * ``threadsOn`` (default true)   — ``--threads:on``.
     #   * ``extraPassC = @["-w"]``       — silence the vendored libvterm C
@@ -298,8 +322,9 @@ package nim_libvterm:
     var testBuildActions: seq[BuildActionDef] = @[]
     var testExecuteActions: seq[BuildActionDef] = @[]
 
-    proc emitTestPair(source, binary: string;
+    proc emitTestPair(source, baseBinary: string; profile: LibvtermTestProfile;
                       buildActions, executeActions: var seq[BuildActionDef]) =
+      let binary = baseBinary & profile.suffix
       var lastSlash = -1
       for i in 0 ..< binary.len:
         if binary[i] == '/' or binary[i] == '\\':
@@ -337,7 +362,7 @@ package nim_libvterm:
       let edge = buildNimUnittest.build(
         source = source,
         binary = binary,
-        defines = @["release"],
+        defines = @[profile.define],
         paths = @["src", "tests"],
         extraInputs = @["src", "tests", "vendor/libvterm", "config.nims",
                         "nim_libvterm.nimble"] & sdkInputs & nativeArmInputs &
@@ -372,9 +397,10 @@ package nim_libvterm:
           appendRegisteredActionToolIdentityRefs(executeEdge.id, @["bash"])
       executeActions.add(executeEdge)
 
-    for spec in libvtermTestSpecs:
-      emitTestPair(spec.source, spec.binary,
-        testBuildActions, testExecuteActions)
+    for profile in testProfiles:
+      for spec in libvtermTestSpecs:
+        emitTestPair(spec.source, spec.binary, profile,
+          testBuildActions, testExecuteActions)
 
     discard collect("test", testExecuteActions)
     discard collect("test-builds", testBuildActions)

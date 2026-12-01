@@ -264,6 +264,10 @@ jobs:
         run: ${{ runner.os != 'Windows' && 'nix develop . --no-update-lock-file --command repro test --tool-provisioning=path' || format('dev-exec repro test {0}', matrix.arch == 'arm64' && '--tool-provisioning=path' || '') }}
 
       - name: Bind the action-selected native Windows Nim
+        # Kept after the `just` cross-checks were removed: besides binding the
+        # selected Nim, this step refuses a Windows Nim whose identity is not
+        # one of the reviewed digests recorded in the script. Retiring that
+        # gate is a separate, human decision.
         if: runner.os == 'Windows' && runner.arch == 'X64'
         shell: pwsh
         working-directory: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'native-owning-source' || '.' }}
@@ -272,32 +276,8 @@ jobs:
           REPRO_ORIGIN: ${{ steps.dev-env.outputs.repro-origin }}
         run: ./.github/scripts/bind-selected-native-nim.ps1
 
-      - name: Refresh authentication before just build
-        if: runner.os != 'Windows'
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
-      - name: just build (cross-check)
-        # Re-runs the original `just build` through the owning committed flake so
-        # we catch silent divergences between `repro build` outputs
-        # and what the dev shell + Justfile produce today.
-        working-directory: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'native-owning-source' || '.' }}
-        run: ${{ runner.os != 'Windows' && 'nix develop . --no-update-lock-file --command just build' || 'dev-exec just build' }}
-
-      - name: Refresh authentication before just test
-        if: runner.os != 'Windows'
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
-      - name: just test (cross-check)
-        working-directory: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'native-owning-source' || '.' }}
-        run: ${{ runner.os != 'Windows' && 'nix develop . --no-update-lock-file --command just test' || 'dev-exec just test' }}
+      # `just build` / `just test` are `repro build` / `repro test`, the two
+      # steps above, so there is no `just` cross-check after them.
 
       # Diagnostics on failure. Three things below are load-bearing:
       #
@@ -328,12 +308,6 @@ jobs:
       # fails earlier than x64, and x64 fails for an unrelated project-level reason
       # (`cannot open file: results`, codetracer_ct_print.nim(24, 8)). These
       # artifacts are the only way to find out why any of it actually fails.
-      - name: Original native build comparison after Windows failure
-        if: failure() && runner.os == 'Windows'
-        # Supplementary comparison only; the original monitored failure remains.
-        working-directory: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'native-owning-source' || '.' }}
-        run: dev-exec just build
-
       - name: Upload logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
