@@ -91,6 +91,15 @@ $reviewedToolchainSources = @{
     'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
     'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
   }
+  # 966f1503 (v0.2.38): carried forward from reviewed rev 7c1fa573,
+  # byte-identical (verified by the ct-review agent, 2026-12-05). The three
+  # files have the same git blobs at both commits (48a3c7f1, fd8d61fe,
+  # d069e901) and nothing under windows/ changes in 7c1fa573..966f1503.
+  '966f1503976a41df11c0e693142eb0e971e43058' = [ordered]@{
+    'toolchain-utils.ps1' = 'ce7d25f4f564afbfd8a111167e2ca39596792805fd5ee3ca6bd91b3de6bd6e76'
+    'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
+    'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
+  }
 }
 if ($env:REPRO_ORIGIN -ne 'pin') {
   throw "The native SDK sources follow the fleet Reprobuild pin; setup-dev-env reported origin '$($env:REPRO_ORIGIN)'."
