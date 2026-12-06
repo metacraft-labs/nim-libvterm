@@ -171,10 +171,13 @@ jobs:
         env:
           REPRO_COMMIT: ${{ steps.source_setup.outputs.repro-commit }}
           REPRO_INSTALL_SOURCE: ${{ steps.source_setup.outputs.repro-install-source }}
+          # setup-dev-env reports where its source build cloned the engine; runquota
+          # sits beside it. Older setup-dev-env revisions clone into the checkout.
+          REPRO_SOURCE_DIRECTORY: ${{ steps.source_setup.outputs.repro-source-directory || format('{0}/.reprobuild-src', github.workspace) }}
         run: |
           set -euo pipefail
           if [ "${REPRO_INSTALL_SOURCE}" = source ]; then
-            printf 'reprobuild=%s\nrunquota=%s\n' .reprobuild-src runquota >> "$GITHUB_OUTPUT"
+            printf 'reprobuild=%s\nrunquota=%s\n' "$REPRO_SOURCE_DIRECTORY" "${REPRO_SOURCE_DIRECTORY%/*}/runquota" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           engine="${RUNNER_TEMP}/reprobuild-engine-source"
