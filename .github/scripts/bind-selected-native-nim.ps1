@@ -232,6 +232,19 @@ try {
           @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
         )
       }
+      # 988974bf (v0.2.38): carried forward from reviewed rev 630863ad
+      # (reviewed by the ct-review agent, 2026-12-09). windows/ensure-nim.ps1,
+      # raise-nim-stack.ps1, toolchain-utils.ps1, toolchain-versions.env and
+      # the three nim.nim recipes are unchanged in 630863ad..988974bf, so the
+      # Nim the engine provisions (version, archive, nim.exe) is the same.
+      '988974bf740dde6612312a72fcc62b3e6a97b764' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
     }
     if ($env:REPRO_ORIGIN -ne 'pin') { throw "The reviewed native Nim follows the fleet Reprobuild pin; setup-dev-env reported origin '$($env:REPRO_ORIGIN)'." }
     $engine = "$env:REPRO_COMMIT"
