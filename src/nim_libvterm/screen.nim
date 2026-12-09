@@ -775,26 +775,44 @@ proc feedChunk(s: var Screen; bytes: openArray[byte]) =
     let leaderStr = if p.leader == '\0': "" else: $p.leader
     if leaderStr == "" and p.final == 'm':
       # Snapshot cursor BEFORE feeding the upcoming bytes-up-to-CSI run,
-      # then feed the run + the SGR itself, then update our pen so the
-      # next run's stamping picks up the new pen value.
+      # then feed the run + the SGR itself, scan any Kitty U+10EEEE
+      # placeholders in the run using the pre-SGR pen, then update our pen so
+      # the next run's stamping picks up the new pen value.
       feedRaw(inner, bytes, lo, p.next)
       let post = cursorRowCol(inner)
+      scanKittyPlaceholders(inner.extended, bytes, lo, i,
+                            prevCursor.row, prevCursor.col)
       stampExtUnderlineRange(inner, prevCursor.row, prevCursor.col,
                              post.row, post.col)
       handleCsi(inner.extended, leaderStr, p.args, "", p.final)
       lo = p.next
       prevCursor = post
+    elif leaderStr == "" and p.final in {'H', 'f'}:
+      # Cursor positioning boundary: flush preceding text run first so
+      # Kitty U+10EEEE placeholder scanning sees the exact post-CUP cursor.
+      if i > lo:
+        feedRaw(inner, bytes, lo, i)
+        let mid = cursorRowCol(inner)
+        scanKittyPlaceholders(inner.extended, bytes, lo, i,
+                              prevCursor.row, prevCursor.col)
+        stampExtUnderlineRange(inner, prevCursor.row, prevCursor.col,
+                               mid.row, mid.col)
+      feedRaw(inner, bytes, i, p.next)
+      lo = p.next
+      prevCursor = cursorRowCol(inner)
     else:
       # Non-SGR CSI -- still dispatch to extended-state, but no
       # pen-flush boundary. The bytes flow through with the rest of the
       # current run.
       handleCsi(inner.extended, leaderStr, p.args, "", p.final)
     i = p.next
-  # Tail: feed everything after the last SGR (or the whole stream if no
-  # SGRs were present) and stamp the resulting cursor advance.
+  # Tail: feed everything after the last SGR/CUP (or the whole stream if none
+  # were present), scan placeholders, and stamp the resulting cursor advance.
   if lo < bytes.len:
     feedRaw(inner, bytes, lo, bytes.len)
     let post = cursorRowCol(inner)
+    scanKittyPlaceholders(inner.extended, bytes, lo, bytes.len,
+                          prevCursor.row, prevCursor.col)
     stampExtUnderlineRange(inner, prevCursor.row, prevCursor.col,
                            post.row, post.col)
   vterm_screen_flush_damage(scr)
@@ -984,6 +1002,14 @@ proc notifications*(s: Screen): seq[Notification] =
 proc synchronizedOutput*(s: Screen): bool =
   s.inner != nil and synchronizedOutput(s.inner.extended)
 
+proc synchronizedOutputStats*(s: Screen): SyncOutputStats =
+  if s.inner == nil: SyncOutputStats(balanced: true)
+  else: synchronizedOutputStats(s.inner.extended)
+
+proc synchronizedOutputBalanced*(s: Screen): bool =
+  if s.inner == nil: true
+  else: synchronizedOutputBalanced(s.inner.extended)
+
 proc kittyKeyboardFlags*(s: Screen): set[KittyKeyFlag] =
   if s.inner == nil: {} else: kittyKeyboardFlags(s.inner.extended)
 
@@ -1044,3 +1070,15 @@ proc imageAt*(s: Screen; row, col: int): Option[ImageRef] =
 proc imageData*(s: Screen; r: ImageRef): Image =
   if s.inner == nil: return Image(format: ifPlaceholder)
   imageData(s.inner.extended, uint32(r))
+
+proc kittyPlaceholderAt*(s: Screen; row, col: int): Option[KittyPlaceholderCell] =
+  if s.inner == nil: return none(KittyPlaceholderCell)
+  kittyPlaceholderAt(s.inner.extended, row, col)
+
+proc kittyImageById*(s: Screen; kittyId: uint32): Option[ImageRef] =
+  if s.inner == nil: return none(ImageRef)
+  let r = kittyImageRefById(s.inner.extended, kittyId)
+  if r.isSome: some(ImageRef(r.get)) else: none(ImageRef)
+
+proc sixelStrips*(s: Screen): seq[SixelStripRecord] =
+  if s.inner == nil: @[] else: sixelStrips(s.inner.extended)

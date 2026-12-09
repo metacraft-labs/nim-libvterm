@@ -201,6 +201,8 @@ const libvtermTestSpecs: seq[LibvtermTestSpec] = @[
     binary: "build/test-bin/test_iterm2_jpeg_decode"),
   LibvtermTestSpec(source: "tests/test_iterm2_gif_decode.nim",
     binary: "build/test-bin/test_iterm2_gif_decode"),
+  LibvtermTestSpec(source: "tests/test_graphics_overlay_upgrades.nim",
+    binary: "build/test-bin/test_graphics_overlay_upgrades"),
   # SGR / underline / API-invariant / leak-budget suites.
   LibvtermTestSpec(source: "tests/test_sgr_extended_underline.nim",
     binary: "build/test-bin/test_sgr_extended_underline"),

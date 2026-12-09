@@ -91,6 +91,8 @@ proc decodeSixel*(payload: string): Image =
 
   var declaredW = -1
   var declaredH = -1
+  var declaredPan = 0
+  var declaredPad = 0
   var maxCol = 0
   var bandCount = 1  # at minimum we have band 0
   var sawAnyPixel = false
@@ -120,6 +122,12 @@ proc decodeSixel*(payload: string): Image =
         nums[nIdx] = (if sawDigit: cur else: 0)
         inc nIdx
         break
+    if sawDigit and nIdx < 4:
+      nums[nIdx] = cur
+      inc nIdx
+    if nIdx >= 2:
+      declaredPan = nums[0]
+      declaredPad = nums[1]
     if nIdx == 4:
       declaredW = nums[2]
       declaredH = nums[3]
@@ -190,6 +198,9 @@ proc decodeSixel*(payload: string): Image =
   result.width = w
   result.height = h
   result.rawSize = payload.len
+  result.sixelPan = declaredPan
+  result.sixelPad = declaredPad
+  result.sixelStripCount = 1
   result.pixels = newSeq[byte](w * h * 4)
 
   # Palette: fixed-size array indexed by colour-id 0..255.

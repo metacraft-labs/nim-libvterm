@@ -104,8 +104,12 @@ type
     notificationsList: seq[Notification]
     cwd: string
     syncOutput: bool
+    syncOutputBeginCount: int
+    syncOutputEndCount: int
+    syncOutputUnmatchedEnds: int
     extUnderlinePen: ExtUnderlineState
     extUnderlineColorPen: ExtColor
+    extFgColorPen: ExtColor
     kittyStacks: array[bool, seq[set[KittyKeyFlag]]]
       ## Kitty keyboard enhancement stacks, indexed by `kittyOnAlt`: the
       ## protocol gives the main and alternate screens independent stacks.
@@ -175,6 +179,16 @@ type
     imageGridRows: int
     imageGridCols: int
     imageGrid: seq[uint32]
+    kittyIdToRef: Table[uint32, uint32]
+    kittyChunkActive: bool
+    kittyChunkHeader: Table[string, string]
+    kittyChunkBuf: string
+    kittyChunkRow: int
+    kittyChunkCol: int
+    placeholderGridRows: int
+    placeholderGridCols: int
+    placeholderGrid: seq[KittyPlaceholderCell]
+    sixelStripsLog: seq[SixelStripRecord]
 
     # OSC 9 / 99 buffering (these are `final`-only; we collect across
     # fragments and flush on the final fragment).
@@ -190,12 +204,13 @@ type
     # OSC 1337 (iTerm2) buffer
     osc1337Buf: string
 
-    # DCS (Sixel) ingestion buffer + final-byte capture from the DCS
+    # DCS (Sixel) ingestion buffer + command-byte capture from the DCS
     # command bytes. libvterm's `dcs` callback receives the command-byte
     # run (everything between `\x1bP` and the final byte INCLUSIVE) plus
     # the data fragments separately. We buffer the data until `final`,
     # then route by `dcsFinalByte`.
     dcsBuf: string
+    dcsCommandBuf: string
     dcsFinalByte: char
     dcsActive: bool
 
@@ -223,6 +238,8 @@ proc newExtendedState*(): ExtendedState =
   result.imageGridRows = 0
   result.imageGridCols = 0
   result.imageGrid = @[]
+  result.kittyIdToRef = initTable[uint32, uint32]()
+  result.kittyChunkHeader = initTable[string, string]()
 
 # NB: We deliberately do NOT define an explicit `=destroy` for
 # `ExtendedState`. The compiler-synthesised destructor recurses into
@@ -392,26 +409,31 @@ proc imageFootprint(widthPx, heightPx: int): tuple[cols, rows: int] =
   (max(w, 1), max(h, 1))
 
 proc registerImagePlacement(e: var ExtendedState; img: var Image;
-                            curRow, curCol: int) =
+                            curRow, curCol: int;
+                            stampGrid: bool = true;
+                            explicitCols: int = 0;
+                            explicitRows: int = 0): uint32 =
   ## Stamp `img.placement` from the cursor + computed cell footprint and
-  ## paint the image-grid so `imageAt(row, col)` returns the right ref.
+  ## optionally paint the image-grid so `imageAt(row, col)` returns the right ref.
   ## Caller must have set `img.format`, `img.width`, `img.height` before
-  ## calling. Returns the freshly-allocated image id (also written into
-  ## the registry) via the imageTable side-effect.
+  ## calling. Returns the freshly-allocated image id.
   let id = e.nextImageId
   inc e.nextImageId
   let foot = imageFootprint(img.width, img.height)
+  let colsFoot = if explicitCols > 0: explicitCols else: foot.cols
+  let rowsFoot = if explicitRows > 0: explicitRows else: foot.rows
   img.placement = ImagePlacement(row: curRow, col: curCol,
-                                 width: foot.cols, height: foot.rows)
+                                 width: colsFoot, height: rowsFoot)
   e.imageTable[id] = img
-  if e.imageGrid.len == 0: return
+  if not stampGrid or e.imageGrid.len == 0: return id
   let rows = e.imageGridRows
   let cols = e.imageGridCols
-  if rows <= 0 or cols <= 0: return
-  for r in curRow ..< min(curRow + foot.rows, rows):
-    for c in curCol ..< min(curCol + foot.cols, cols):
+  if rows <= 0 or cols <= 0: return id
+  for r in curRow ..< min(curRow + rowsFoot, rows):
+    for c in curCol ..< min(curCol + colsFoot, cols):
       if r >= 0 and c >= 0:
         e.imageGrid[r * cols + c] = id
+  id
 
 # ---------------------------------------------------------------------------
 # DCS (Sixel) handling
@@ -423,14 +445,61 @@ proc registerImagePlacement(e: var ExtendedState; img: var Image;
 #   * `frag` = chunks of `<data>`; `final=true` on the last chunk.
 # We buffer `<data>` and route on the captured final byte.
 
-proc dispatchSixel(e: var ExtendedState; payload: string;
+proc parseDcsParams(cmd: string): tuple[p1, p2, p3: int] =
+  ## Parse Sixel DCS command bytes `<P1>;<P2>;<P3>q` into `(p1, p2, p3)`.
+  if cmd.len <= 1: return (0, 0, 0)
+  let body = cmd[0 ..< cmd.len - 1]  # strip final 'q'
+  var vals: array[3, int]
+  var idx = 0
+  var cur = 0
+  var sawDigit = false
+  for ch in body:
+    if ch >= '0' and ch <= '9':
+      cur = cur * 10 + (ord(ch) - ord('0'))
+      sawDigit = true
+    elif ch == ';':
+      if idx < 3:
+        vals[idx] = (if sawDigit: cur else: 0)
+      inc idx
+      cur = 0
+      sawDigit = false
+  if sawDigit and idx < 3:
+    vals[idx] = cur
+  (vals[0], vals[1], vals[2])
+
+proc dispatchSixel(e: var ExtendedState; commandStr, payload: string;
                    curRow, curCol: int) =
+  let (p1, p2, p3) = parseDcsParams(commandStr)
   var img: Image
   try:
     img = sixeldec.decodeSixel(payload)
   except CatchableError:
     img = Image(format: ifSixel, rawSize: payload.len)
-  registerImagePlacement(e, img, curRow, curCol)
+  img.sixelP1 = p1
+  img.sixelP2 = p2
+  img.sixelP3 = p3
+  # Count contiguous horizontal strips in a multi-DCS frame (same col,
+  # advancing row).
+  var stripCount = 1
+  if e.sixelStripsLog.len > 0:
+    let prev = e.sixelStripsLog[^1]
+    if prev.col == curCol and curRow > prev.row:
+      if e.imageTable.hasKey(prev.imageRef):
+        stripCount = e.imageTable[prev.imageRef].sixelStripCount + 1
+  img.sixelStripCount = stripCount
+  let refId = registerImagePlacement(e, img, curRow, curCol)
+  e.sixelStripsLog.add SixelStripRecord(
+    row: curRow,
+    col: curCol,
+    p1: p1,
+    p2: p2,
+    p3: p3,
+    pan: img.sixelPan,
+    pad: img.sixelPad,
+    width: img.width,
+    height: img.height,
+    imageRef: refId
+  )
 
 proc handleDcs*(e: var ExtendedState; command: cstring; commandlen: int;
                 str: cstring; nbytes: int;
@@ -440,28 +509,88 @@ proc handleDcs*(e: var ExtendedState; command: cstring; commandlen: int;
   ## fragments until `final` and routes by the DCS final byte.
   if initial:
     e.dcsBuf.setLen(0)
+    e.dcsCommandBuf.setLen(0)
     e.dcsActive = true
     e.dcsFinalByte = '\0'
     if commandlen > 0 and command != nil:
+      e.dcsCommandBuf.setLen(commandlen)
+      copyMem(e.dcsCommandBuf[0].addr, command, commandlen)
       # Final byte is the last char of `command`.
-      e.dcsFinalByte = char(cast[ptr UncheckedArray[byte]](command)[commandlen - 1])
+      e.dcsFinalByte = e.dcsCommandBuf[commandlen - 1]
   if nbytes > 0 and str != nil:
     let oldLen = e.dcsBuf.len
     e.dcsBuf.setLen(oldLen + nbytes)
     copyMem(e.dcsBuf[oldLen].addr, str, nbytes)
   if final:
     if e.dcsActive and e.dcsFinalByte == 'q':
-      dispatchSixel(e, e.dcsBuf, curRow, curCol)
+      dispatchSixel(e, e.dcsCommandBuf, e.dcsBuf, curRow, curCol)
     e.dcsBuf.setLen(0)
+    e.dcsCommandBuf.setLen(0)
     e.dcsActive = false
     e.dcsFinalByte = '\0'
 
 # ---------------------------------------------------------------------------
-# APC (Kitty graphics) handling
+# APC (Kitty graphics) handling + Official 297 Kitty Diacritics Table
 # ---------------------------------------------------------------------------
 #
 # `\x1b_G<key>=<value>,<key>=<value>,...;<base64-payload>\x1b\\`.
-# We buffer the entire APC payload and parse on `final`.
+# Supports single-shot & multi-chunk (`m=1`..`m=0`) uploads, `U=1` virtual
+# placements, `a=f` animation frame / dirty-rect updates, `a=d` deletions,
+# and `U+10EEEE` Unicode placeholder cell tracking.
+
+const KittyRowColDiacritics: array[297, uint32] = [
+  0x0305'u32, 0x030D'u32, 0x030E'u32, 0x0310'u32, 0x0312'u32, 0x033D'u32, 0x033E'u32, 0x033F'u32,
+  0x0346'u32, 0x034A'u32, 0x034B'u32, 0x034C'u32, 0x0350'u32, 0x0351'u32, 0x0352'u32, 0x0357'u32,
+  0x035B'u32, 0x0363'u32, 0x0364'u32, 0x0365'u32, 0x0366'u32, 0x0367'u32, 0x0368'u32, 0x0369'u32,
+  0x036A'u32, 0x036B'u32, 0x036C'u32, 0x036D'u32, 0x036E'u32, 0x036F'u32, 0x0483'u32, 0x0484'u32,
+  0x0485'u32, 0x0486'u32, 0x0487'u32, 0x0592'u32, 0x0593'u32, 0x0594'u32, 0x0595'u32, 0x0597'u32,
+  0x0598'u32, 0x0599'u32, 0x059C'u32, 0x059D'u32, 0x059E'u32, 0x059F'u32, 0x05A0'u32, 0x05A1'u32,
+  0x05A8'u32, 0x05A9'u32, 0x05AB'u32, 0x05AC'u32, 0x05AF'u32, 0x05C4'u32, 0x0610'u32, 0x0611'u32,
+  0x0612'u32, 0x0613'u32, 0x0614'u32, 0x0615'u32, 0x0616'u32, 0x0617'u32, 0x0657'u32, 0x0658'u32,
+  0x0659'u32, 0x065A'u32, 0x065B'u32, 0x065D'u32, 0x065E'u32, 0x06D6'u32, 0x06D7'u32, 0x06D8'u32,
+  0x06D9'u32, 0x06DA'u32, 0x06DB'u32, 0x06DC'u32, 0x06DF'u32, 0x06E0'u32, 0x06E1'u32, 0x06E2'u32,
+  0x06E4'u32, 0x06E7'u32, 0x06E8'u32, 0x06EB'u32, 0x06EC'u32, 0x0730'u32, 0x0732'u32, 0x0733'u32,
+  0x0735'u32, 0x0736'u32, 0x073A'u32, 0x073D'u32, 0x073F'u32, 0x0740'u32, 0x0741'u32, 0x0743'u32,
+  0x0745'u32, 0x0747'u32, 0x0749'u32, 0x074A'u32, 0x07EB'u32, 0x07EC'u32, 0x07ED'u32, 0x07EE'u32,
+  0x07EF'u32, 0x07F0'u32, 0x07F1'u32, 0x07F3'u32, 0x0816'u32, 0x0817'u32, 0x0818'u32, 0x0819'u32,
+  0x081B'u32, 0x081C'u32, 0x081D'u32, 0x081E'u32, 0x081F'u32, 0x0820'u32, 0x0821'u32, 0x0822'u32,
+  0x0823'u32, 0x0825'u32, 0x0826'u32, 0x0827'u32, 0x0829'u32, 0x082A'u32, 0x082B'u32, 0x082C'u32,
+  0x082D'u32, 0x0951'u32, 0x0953'u32, 0x0954'u32, 0x0F82'u32, 0x0F83'u32, 0x0F86'u32, 0x0F87'u32,
+  0x135D'u32, 0x135E'u32, 0x135F'u32, 0x17DD'u32, 0x193A'u32, 0x1A17'u32, 0x1A75'u32, 0x1A76'u32,
+  0x1A77'u32, 0x1A78'u32, 0x1A79'u32, 0x1A7A'u32, 0x1A7B'u32, 0x1A7C'u32, 0x1B6B'u32, 0x1B6D'u32,
+  0x1B6E'u32, 0x1B6F'u32, 0x1B70'u32, 0x1B71'u32, 0x1B72'u32, 0x1B73'u32, 0x1CD0'u32, 0x1CD1'u32,
+  0x1CD2'u32, 0x1CDA'u32, 0x1CDB'u32, 0x1CE0'u32, 0x1DC0'u32, 0x1DC1'u32, 0x1DC3'u32, 0x1DC4'u32,
+  0x1DC5'u32, 0x1DC6'u32, 0x1DC7'u32, 0x1DC8'u32, 0x1DC9'u32, 0x1DCB'u32, 0x1DCC'u32, 0x1DD1'u32,
+  0x1DD2'u32, 0x1DD3'u32, 0x1DD4'u32, 0x1DD5'u32, 0x1DD6'u32, 0x1DD7'u32, 0x1DD8'u32, 0x1DD9'u32,
+  0x1DDA'u32, 0x1DDB'u32, 0x1DDC'u32, 0x1DDD'u32, 0x1DDE'u32, 0x1DDF'u32, 0x1DE0'u32, 0x1DE1'u32,
+  0x1DE2'u32, 0x1DE3'u32, 0x1DE4'u32, 0x1DE5'u32, 0x1DE6'u32, 0x1DFE'u32, 0x20D0'u32, 0x20D1'u32,
+  0x20D4'u32, 0x20D5'u32, 0x20D6'u32, 0x20D7'u32, 0x20DB'u32, 0x20DC'u32, 0x20E1'u32, 0x20E7'u32,
+  0x20E9'u32, 0x20F0'u32, 0x2CEF'u32, 0x2CF0'u32, 0x2CF1'u32, 0x2DE0'u32, 0x2DE1'u32, 0x2DE2'u32,
+  0x2DE3'u32, 0x2DE4'u32, 0x2DE5'u32, 0x2DE6'u32, 0x2DE7'u32, 0x2DE8'u32, 0x2DE9'u32, 0x2DEA'u32,
+  0x2DEB'u32, 0x2DEC'u32, 0x2DED'u32, 0x2DEE'u32, 0x2DEF'u32, 0x2DF0'u32, 0x2DF1'u32, 0x2DF2'u32,
+  0x2DF3'u32, 0x2DF4'u32, 0x2DF5'u32, 0x2DF6'u32, 0x2DF7'u32, 0x2DF8'u32, 0x2DF9'u32, 0x2DFA'u32,
+  0x2DFB'u32, 0x2DFC'u32, 0x2DFD'u32, 0x2DFE'u32, 0x2DFF'u32, 0xA66F'u32, 0xA67C'u32, 0xA67D'u32,
+  0xA6F0'u32, 0xA6F1'u32, 0xA8E0'u32, 0xA8E1'u32, 0xA8E2'u32, 0xA8E3'u32, 0xA8E4'u32, 0xA8E5'u32,
+  0xA8E6'u32, 0xA8E7'u32, 0xA8E8'u32, 0xA8E9'u32, 0xA8EA'u32, 0xA8EB'u32, 0xA8EC'u32, 0xA8ED'u32,
+  0xA8EE'u32, 0xA8EF'u32, 0xA8F0'u32, 0xA8F1'u32, 0xAAB0'u32, 0xAAB2'u32, 0xAAB3'u32, 0xAAB7'u32,
+  0xAAB8'u32, 0xAABE'u32, 0xAABF'u32, 0xAAC1'u32, 0xFE20'u32, 0xFE21'u32, 0xFE22'u32, 0xFE23'u32,
+  0xFE24'u32, 0xFE25'u32, 0xFE26'u32, 0x10A0F'u32, 0x10A38'u32, 0x1D185'u32, 0x1D186'u32, 0x1D187'u32,
+  0x1D188'u32, 0x1D189'u32, 0x1D1AA'u32, 0x1D1AB'u32, 0x1D1AC'u32, 0x1D1AD'u32, 0x1D242'u32, 0x1D243'u32,
+  0x1D244'u32
+]
+
+func lookupKittyDiacritic*(cp: uint32): int =
+  ## Map a Kitty combining diacritic codepoint to its 0-based row/col index,
+  ## or -1 if not a Kitty placeholder diacritic.
+  var lo: int = 0
+  var hi: int = int(KittyRowColDiacritics.high)
+  while lo <= hi:
+    let mid = (lo + hi) shr 1
+    let v = KittyRowColDiacritics[mid]
+    if v == cp: return mid
+    elif v < cp: lo = mid + 1
+    else: hi = mid - 1
+  -1
 
 proc parseKittyHeader(header: string): Table[string, string] =
   ## Header is a comma-separated `key=value` list (no spaces).
@@ -486,36 +615,145 @@ proc kittyHeaderInt(header: Table[string, string]; key: string;
   if not header.hasKey(key): return default
   try: parseInt(header[key]) except CatchableError: default
 
-proc dispatchKittyGraphics(e: var ExtendedState; payload: string;
-                           curRow, curCol: int) =
-  ## Kitty graphics APC payload format:
-  ##   `G<header>;<data>`
-  ## We've already stripped the leading `G`. `<header>` is the
-  ## comma-separated key=value run; `<data>` is the base64 image bytes.
-  let semi = payload.find(';')
-  let headerStr = if semi < 0: payload else: payload[0 ..< semi]
-  let dataStr = if semi < 0: "" else: payload[semi + 1 .. ^1]
-  let header = parseKittyHeader(headerStr)
+proc kittyHeaderUint32(header: Table[string, string]; key: string;
+                       default: uint32): uint32 =
+  if not header.hasKey(key): return default
+  try: uint32(parseBiggestUInt(header[key])) except CatchableError: default
+
+proc commitKittyCommand(e: var ExtendedState; header: Table[string, string];
+                        dataStr: string; curRow, curCol: int) =
   let action = if header.hasKey("a"): header["a"] else: "T"
-  # We only care about transmit-and-display ("T") and bare transmit
-  # ("t"). Delete ("d"), query ("q"), animation frames -- ignored.
+  let kittyId = kittyHeaderUint32(header, "i", 0'u32)
+
+  if action == "d":
+    let dMode = if header.hasKey("d"): header["d"] else: "a"
+    if (dMode == "i" or dMode == "I") and kittyId != 0'u32:
+      if e.kittyIdToRef.hasKey(kittyId):
+        let refId = e.kittyIdToRef[kittyId]
+        e.kittyIdToRef.del(kittyId)
+        for idx in 0 ..< e.imageGrid.len:
+          if e.imageGrid[idx] == refId:
+            e.imageGrid[idx] = 0'u32
+        for idx in 0 ..< e.placeholderGrid.len:
+          if e.placeholderGrid[idx].imageId == kittyId:
+            e.placeholderGrid[idx] = KittyPlaceholderCell()
+    elif dMode == "a" or dMode == "A":
+      e.kittyIdToRef.clear()
+      for idx in 0 ..< e.imageGrid.len:
+        let rid = e.imageGrid[idx]
+        if rid != 0'u32 and e.imageTable.hasKey(rid) and
+           e.imageTable[rid].format == ifKitty:
+          e.imageGrid[idx] = 0'u32
+      for idx in 0 ..< e.placeholderGrid.len:
+        e.placeholderGrid[idx] = KittyPlaceholderCell()
+    return
+
+  if action == "f":
+    # Animation frame / dirty-rect update on an existing Kitty image.
+    if kittyId == 0'u32 or not e.kittyIdToRef.hasKey(kittyId):
+      return
+    let refId = e.kittyIdToRef[kittyId]
+    if not e.imageTable.hasKey(refId):
+      return
+    let format = kittyHeaderInt(header, "f", 32)
+    let sw = kittyHeaderInt(header, "s", e.imageTable[refId].width)
+    let sh = kittyHeaderInt(header, "v", e.imageTable[refId].height)
+    let dx = max(0, kittyHeaderInt(header, "x", 0))
+    let dy = max(0, kittyHeaderInt(header, "y", 0))
+    let frameNum = max(1, kittyHeaderInt(header, "r", e.imageTable[refId].frameCount + 1))
+    try:
+      let patch = kittydec.decodeKittyRgba(dataStr, format, sw, sh)
+      var target = e.imageTable[refId]
+      if target.pixels.len == target.width * target.height * 4 and
+         patch.pixels.len == patch.width * patch.height * 4:
+        for py in 0 ..< patch.height:
+          let ty = dy + py
+          if ty >= target.height: break
+          for px in 0 ..< patch.width:
+            let tx = dx + px
+            if tx >= target.width: break
+            let srcOff = (py * patch.width + px) * 4
+            let dstOff = (ty * target.width + tx) * 4
+            target.pixels[dstOff + 0] = patch.pixels[srcOff + 0]
+            target.pixels[dstOff + 1] = patch.pixels[srcOff + 1]
+            target.pixels[dstOff + 2] = patch.pixels[srcOff + 2]
+            target.pixels[dstOff + 3] = patch.pixels[srcOff + 3]
+      inc target.frameCount
+      target.lastFrameNum = frameNum
+      e.imageTable[refId] = target
+    except CatchableError:
+      var target = e.imageTable[refId]
+      inc target.frameCount
+      target.lastFrameNum = frameNum
+      e.imageTable[refId] = target
+    return
+
   if action != "T" and action != "t" and action != "":
     return
+
   let format = kittyHeaderInt(header, "f", 32)
   let width = kittyHeaderInt(header, "s", 0)
   let height = kittyHeaderInt(header, "v", 0)
+  let isVirtual = kittyHeaderInt(header, "U", 0) == 1
+  let colsCell = kittyHeaderInt(header, "c", 0)
+  let rowsCell = kittyHeaderInt(header, "r", 0)
+  let zIdx = kittyHeaderInt(header, "z", 0)
+  let placementId = kittyHeaderUint32(header, "p", 0'u32)
+
   var img: Image
   try:
     img = kittydec.decodeKittyRgba(dataStr, format, width, height)
   except CatchableError:
-    # Decode failed -- register a placeholder with format metadata so
-    # callers can see the protocol and dimensions even though pixels
-    # stay empty. (`KittyDecodeDefer` is no longer raised by the
-    # stb_image-backed PNG path; `CatchableError` covers both
-    # `KittyDecodeError` and any future sibling exceptions.)
     img = Image(format: ifKitty, width: width, height: height,
                 rawSize: dataStr.len)
-  registerImagePlacement(e, img, curRow, curCol)
+  img.kittyImageId = kittyId
+  img.kittyPlacementId = placementId
+  img.isVirtual = isVirtual
+  img.zIndex = zIdx
+  img.frameCount = 1
+  img.lastFrameNum = 1
+
+  # Virtual (`U=1`) placements do NOT paint the cursor cell directly; they bind
+  # to `U+10EEEE` Unicode placeholder cells by `kittyImageId`.
+  let refId = registerImagePlacement(e, img, curRow, curCol,
+                                     stampGrid = not isVirtual,
+                                     explicitCols = colsCell,
+                                     explicitRows = rowsCell)
+  if kittyId != 0'u32:
+    e.kittyIdToRef[kittyId] = refId
+
+proc dispatchKittyGraphics(e: var ExtendedState; payload: string;
+                           curRow, curCol: int) =
+  ## Kitty graphics APC payload format: `G<header>;<data>` (leading `G` stripped).
+  ## Handles multi-chunk `m=1`..`m=0` transfers transparently.
+  let semi = payload.find(';')
+  let headerStr = if semi < 0: payload else: payload[0 ..< semi]
+  let dataStr = if semi < 0: "" else: payload[semi + 1 .. ^1]
+  let header = parseKittyHeader(headerStr)
+  let more = kittyHeaderInt(header, "m", 0)
+
+  if not e.kittyChunkActive:
+    if more == 1:
+      e.kittyChunkActive = true
+      e.kittyChunkHeader = header
+      e.kittyChunkBuf = dataStr
+      e.kittyChunkRow = curRow
+      e.kittyChunkCol = curCol
+    else:
+      commitKittyCommand(e, header, dataStr, curRow, curCol)
+  else:
+    e.kittyChunkBuf.add dataStr
+    if more == 0:
+      let r = e.kittyChunkRow
+      let c = e.kittyChunkCol
+      var hdr = initTable[string, string]()
+      for k, v in e.kittyChunkHeader:
+        hdr[k] = v
+      let fullData = e.kittyChunkBuf & ""
+      e.kittyChunkActive = false
+      e.kittyChunkBuf = ""
+      e.kittyChunkHeader = initTable[string, string]()
+      commitKittyCommand(e, hdr, fullData, r, c)
 
 proc handleApc*(e: var ExtendedState; str: cstring; nbytes: int;
                 initial, final: bool;
@@ -611,6 +849,49 @@ proc handleSgrArgs(e: var ExtendedState; args: openArray[clong]) =
     if value == 0:
       e.extUnderlinePen = esuNone
       e.extUnderlineColorPen = ExtColor(kind: eckDefault)
+      e.extFgColorPen = ExtColor(kind: eckDefault)
+      inc i
+      continue
+    if value == 39:
+      e.extFgColorPen = ExtColor(kind: eckDefault)
+      inc i
+      continue
+    if value == 38:
+      if hasMore:
+        # Colon-delimited `38:2::R:G:B` or `38:5:N`
+        var run: seq[int] = @[value]
+        inc i
+        while i < args.len:
+          let t = args[i].uint32
+          run.add int(t and not (uint32(1) shl 31))
+          inc i
+          if (t and (uint32(1) shl 31)) == 0: break
+        if run.len >= 2:
+          if run[1] == 2 and run.len >= 5:
+            e.extFgColorPen = ExtColor(
+              kind: eckRgb,
+              r: uint8(run[run.len - 3] and 0xFF),
+              g: uint8(run[run.len - 2] and 0xFF),
+              b: uint8(run[run.len - 1] and 0xFF)
+            )
+          elif run[1] == 5 and run.len >= 3:
+            e.extFgColorPen = ExtColor(kind: eckIndexed,
+                                       idx: uint8(run[2] and 0xFF))
+        continue
+      elif i + 1 < args.len:
+        let form = int(args[i + 1].uint32 and not (uint32(1) shl 31))
+        if form == 5 and i + 2 < args.len:
+          let idx = uint8(int(args[i + 2].uint32 and not (uint32(1) shl 31)) and 0xFF)
+          e.extFgColorPen = ExtColor(kind: eckIndexed, idx: idx)
+          i += 3
+          continue
+        elif form == 2 and i + 4 < args.len:
+          let r = uint8(int(args[i + 2].uint32 and not (uint32(1) shl 31)) and 0xFF)
+          let g = uint8(int(args[i + 3].uint32 and not (uint32(1) shl 31)) and 0xFF)
+          let b = uint8(int(args[i + 4].uint32 and not (uint32(1) shl 31)) and 0xFF)
+          e.extFgColorPen = ExtColor(kind: eckRgb, r: r, g: g, b: b)
+          i += 5
+          continue
       inc i
       continue
     if value == 4 and hasMore and i + 1 < args.len:
@@ -717,7 +998,14 @@ proc handleCsi*(e: var ExtendedState; leader: string;
       let v = int(raw.uint32 and not (uint32(1) shl 31))
       case v
       of 2026:
-        e.syncOutput = setMode
+        if setMode:
+          e.syncOutput = true
+          inc e.syncOutputBeginCount
+        else:
+          if not e.syncOutput:
+            inc e.syncOutputUnmatchedEnds
+          e.syncOutput = false
+          inc e.syncOutputEndCount
       of 1047, 1049:
         # The modes libvterm switches screens on (it ignores mode 47).
         e.kittyOnAlt = setMode
@@ -806,6 +1094,11 @@ proc handleCsi*(e: var ExtendedState; leader: string;
 proc resizeGrids*(e: var ExtendedState; rows, cols: int) =
   ensureGrid(e.hyperGrid, e.hyperGridRows, e.hyperGridCols, rows, cols)
   ensureGrid(e.imageGrid, e.imageGridRows, e.imageGridCols, rows, cols)
+  if e.placeholderGridRows != rows or e.placeholderGridCols != cols or
+     e.placeholderGrid.len != rows * cols:
+    e.placeholderGridRows = rows
+    e.placeholderGridCols = cols
+    e.placeholderGrid = newSeq[KittyPlaceholderCell](rows * cols)
   # Extended-underline grid: same shape, but stores ExtUnderlineState as
   # a uint8 (0=esuNone, 1=esuDotted, 2=esuDashed) so the grid is a
   # contiguous byte buffer.
@@ -936,6 +1229,203 @@ proc imageData*(e: ExtendedState; r: uint32): Image =
 # ---------------------------------------------------------------------------
 # Pull-style queries
 # ---------------------------------------------------------------------------
+
+proc decodeUtf8One(bytes: openArray[byte]; pos: int):
+    tuple[cp: uint32, step: int] =
+  if pos >= bytes.len: return (0'u32, 0)
+  let b0 = bytes[pos]
+  if (b0 and 0x80'u8) == 0'u8:
+    return (uint32(b0), 1)
+  elif (b0 and 0xE0'u8) == 0xC0'u8 and pos + 1 < bytes.len:
+    let cp = ((uint32(b0) and 0x1F'u32) shl 6) or (uint32(bytes[pos + 1]) and 0x3F'u32)
+    return (cp, 2)
+  elif (b0 and 0xF0'u8) == 0xE0'u8 and pos + 2 < bytes.len:
+    let cp = ((uint32(b0) and 0x0F'u32) shl 12) or
+             ((uint32(bytes[pos + 1]) and 0x3F'u32) shl 6) or
+             (uint32(bytes[pos + 2]) and 0x3F'u32)
+    return (cp, 3)
+  elif (b0 and 0xF8'u8) == 0xF0'u8 and pos + 3 < bytes.len:
+    let cp = ((uint32(b0) and 0x07'u32) shl 18) or
+             ((uint32(bytes[pos + 1]) and 0x3F'u32) shl 12) or
+             ((uint32(bytes[pos + 2]) and 0x3F'u32) shl 6) or
+             (uint32(bytes[pos + 3]) and 0x3F'u32)
+    return (cp, 4)
+  (uint32(b0), 1)
+
+proc extColorToKittyId24(c: ExtColor): uint32 =
+  case c.kind
+  of eckDefault: 0'u32
+  of eckIndexed: uint32(c.idx)
+  of eckRgb: (uint32(c.r) shl 16) or (uint32(c.g) shl 8) or uint32(c.b)
+
+proc scanKittyPlaceholders*(e: var ExtendedState; bytes: openArray[byte];
+                            lo, hi: int; startRow, startCol: int) =
+  ## Scan a fixed-pen text slice `bytes[lo ..< hi]` for Kitty Unicode
+  ## placeholder clusters (`U+10EEEE` + 0..3 row/col/MSB diacritics).
+  ## Populates `placeholderGrid` and binds matching `imageGrid` cells to
+  ## the registered virtual `U=1` image!
+  if hi <= lo or e.placeholderGrid.len == 0: return
+  # Fast reject: scan for U+10EEEE lead byte 0xF4 0x8E 0xBB 0xAE
+  var found = false
+  var k = lo
+  while k + 3 < hi:
+    if bytes[k] == 0xF4'u8 and bytes[k + 1] == 0x8E'u8 and
+       bytes[k + 2] == 0xBB'u8 and bytes[k + 3] == 0xAE'u8:
+      found = true
+      break
+    inc k
+  if not found: return
+
+  let rows = e.placeholderGridRows
+  let cols = e.placeholderGridCols
+  if rows <= 0 or cols <= 0: return
+
+  let baseId24 = extColorToKittyId24(e.extFgColorPen)
+  let placementId = extColorToKittyId24(e.extUnderlineColorPen)
+  var curRow = startRow
+  var curCol = startCol
+  var havePrev = false
+  var prevImgId = 0'u32
+  var prevImgRow = 0
+  var prevImgCol = 0
+
+  var i = lo
+  while i < hi:
+    if bytes[i] == 0x1B'u8:
+      # Skip embedded escape sequences (APC/DCS/OSC/CSI) within the chunk.
+      if i + 1 < hi:
+        let nxt = bytes[i + 1]
+        if nxt == byte('_') or nxt == byte('P') or nxt == byte(']'):
+          i += 2
+          while i < hi:
+            if bytes[i] == 0x07'u8:
+              inc i
+              break
+            if bytes[i] == 0x1B'u8 and i + 1 < hi and bytes[i + 1] == byte('\\'):
+              i += 2
+              break
+            inc i
+          continue
+        elif nxt == byte('['):
+          i += 2
+          while i < hi and (bytes[i] < 0x40'u8 or bytes[i] > 0x7E'u8):
+            inc i
+          if i < hi: inc i
+          continue
+      inc i
+      continue
+    if bytes[i] == byte('\n'):
+      inc curRow
+      curCol = 0
+      havePrev = false
+      inc i
+      continue
+    if bytes[i] == byte('\r'):
+      curCol = 0
+      havePrev = false
+      inc i
+      continue
+    let (cp, step) = decodeUtf8One(bytes, i)
+    if step <= 0: break
+    i += step
+    if cp == 0x10EEEE'u32:
+      # Collect up to 3 consecutive Kitty diacritics.
+      var dias: array[3, int] = [-1, -1, -1]
+      var dCount = 0
+      while dCount < 3 and i < hi:
+        let (dcp, dstep) = decodeUtf8One(bytes, i)
+        if dstep <= 0: break
+        let idx = lookupKittyDiacritic(dcp)
+        if idx < 0: break
+        dias[dCount] = idx
+        inc dCount
+        i += dstep
+
+      var msb = 0'u32
+      var imgRow = 0
+      var imgCol = 0
+      if dCount >= 3:
+        imgRow = dias[0]
+        imgCol = dias[1]
+        msb = uint32(dias[2])
+      elif dCount == 2:
+        imgRow = dias[0]
+        imgCol = dias[1]
+      elif dCount == 1:
+        imgRow = dias[0]
+        if havePrev and prevImgRow == imgRow:
+          imgCol = prevImgCol + 1
+        else:
+          imgCol = 0
+      else:
+        if havePrev:
+          imgRow = prevImgRow
+          imgCol = prevImgCol + 1
+        else:
+          imgRow = 0
+          imgCol = 0
+
+      let fullId = (msb shl 24) or baseId24
+      let refId = e.kittyIdToRef.getOrDefault(fullId, 0'u32)
+      if curRow >= 0 and curRow < rows and curCol >= 0 and curCol < cols:
+        let cellIdx = curRow * cols + curCol
+        e.placeholderGrid[cellIdx] = KittyPlaceholderCell(
+          imageId: fullId,
+          placementId: placementId,
+          imageRow: imgRow,
+          imageCol: imgCol,
+          imageRef: refId,
+          valid: true
+        )
+        if refId != 0'u32 and cellIdx < e.imageGrid.len:
+          e.imageGrid[cellIdx] = refId
+      havePrev = true
+      prevImgId = fullId
+      prevImgRow = imgRow
+      prevImgCol = imgCol
+      inc curCol
+      if curCol >= cols:
+        curCol = 0
+        inc curRow
+    elif cp >= 0x20'u32:
+      havePrev = false
+      inc curCol
+      if curCol >= cols:
+        curCol = 0
+        inc curRow
+
+proc kittyPlaceholderAt*(e: ExtendedState; row, col: int): Option[KittyPlaceholderCell] =
+  if e.placeholderGrid.len == 0: return none(KittyPlaceholderCell)
+  if row < 0 or row >= e.placeholderGridRows or
+     col < 0 or col >= e.placeholderGridCols:
+    return none(KittyPlaceholderCell)
+  let c = e.placeholderGrid[row * e.placeholderGridCols + col]
+  if c.valid: some(c) else: none(KittyPlaceholderCell)
+
+proc kittyImageRefById*(e: ExtendedState; kittyId: uint32): Option[uint32] =
+  if kittyId != 0'u32 and e.kittyIdToRef.hasKey(kittyId):
+    some(e.kittyIdToRef[kittyId])
+  else:
+    none(uint32)
+
+proc sixelStrips*(e: ExtendedState): seq[SixelStripRecord] =
+  e.sixelStripsLog
+
+proc synchronizedOutputStats*(e: ExtendedState): SyncOutputStats =
+  SyncOutputStats(
+    active: e.syncOutput,
+    beginCount: e.syncOutputBeginCount,
+    endCount: e.syncOutputEndCount,
+    unmatchedEnds: e.syncOutputUnmatchedEnds,
+    balanced: (not e.syncOutput) and
+              (e.syncOutputBeginCount == e.syncOutputEndCount) and
+              (e.syncOutputUnmatchedEnds == 0)
+  )
+
+proc synchronizedOutputBalanced*(e: ExtendedState): bool =
+  (not e.syncOutput) and
+  (e.syncOutputBeginCount == e.syncOutputEndCount) and
+  (e.syncOutputUnmatchedEnds == 0)
 
 proc workingDirectory*(e: ExtendedState): string = e.cwd
 proc notifications*(e: ExtendedState): seq[Notification] = e.notificationsList
