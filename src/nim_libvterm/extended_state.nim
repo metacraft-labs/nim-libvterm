@@ -1315,8 +1315,9 @@ proc scanKittyPlaceholders*(e: var ExtendedState; bytes: openArray[byte];
       inc i
       continue
     if bytes[i] == byte('\n'):
+      # LF moves down a row and keeps the column, as in libvterm, which
+      # returns to column 0 on LF only in newline mode (off after reset).
       inc curRow
-      curCol = 0
       havePrev = false
       inc i
       continue

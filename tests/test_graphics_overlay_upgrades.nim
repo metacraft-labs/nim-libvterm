@@ -7,7 +7,7 @@
 ##     (`P1=9` square pixels) + horizontal strip-chunked multi-DCS frames.
 ##   * `DEC ?2026` balanced synchronized output tracking.
 
-import std/[base64, options]
+import std/[base64, options, unicode]
 import nim_libvterm
 
 const
@@ -235,3 +235,21 @@ block placeholder_position_tracking:
   doAssert placeholderAt(w, 1, 0).imageCol == 1, "wrapped placeholder"
 
   echo "test_graphics_overlay_upgrades placeholder positions OK"
+
+block placeholder_after_bare_lf_keeps_column:
+  ## A bare LF moves down one row and keeps the column (libvterm's LF,
+  ## newline mode being off); only CR returns to column 0. So the
+  ## placeholder after it is drawn on the next row in the cursor's column,
+  ## and must be recorded in that cell, not at the start of the row.
+  var s = newScreen(4, 10)
+  s.feed("\x1b[38;5;9m")
+  s.feed("ab" & PlaceholderUtf8 & "\n" & PlaceholderUtf8)
+  # Where libvterm drew the two placeholders.
+  doAssert s.cellAt(0, 2).rune == Rune(0x10EEEE)
+  doAssert s.cellAt(1, 3).rune == Rune(0x10EEEE)
+  doAssert placeholderAt(s, 0, 2).imageId == 9'u32
+  doAssert placeholderAt(s, 1, 3).imageId == 9'u32, "after a bare LF"
+  doAssert s.kittyPlaceholderAt(1, 0).isNone,
+    "a bare LF must not move the placeholder to column 0"
+
+  echo "test_graphics_overlay_upgrades placeholder after a bare LF OK"
