@@ -197,6 +197,19 @@ block placeholder_placement_id_from_underline_color:
 
   echo "test_graphics_overlay_upgrades placeholder placement id OK"
 
+block placeholder_ids_after_parameterless_sgr:
+  ## `CSI m` is `CSI 0 m` (an omitted SGR parameter is 0): it returns the
+  ## foreground and the underline colour to their defaults, so a placeholder
+  ## drawn after it has image id 0 and placement id 0.
+  var s = newScreen(4, 20)
+  s.feed("\x1b[38;5;3m\x1b[58:5:7m\x1b[m")
+  s.feed(PlaceholderUtf8 & Dia0 & Dia0)
+  let p = placeholderAt(s, 0, 0)
+  doAssert p.imageId == 0'u32, "imageId after `CSI m`: " & $p.imageId
+  doAssert p.placementId == 0'u32, "placementId after `CSI m`: " & $p.placementId
+
+  echo "test_graphics_overlay_upgrades placeholder ids after CSI m OK"
+
 block placeholder_position_tracking:
   ## Placeholder cells land where the terminal draws them: one row-only
   ## diacritic continues the previous column, a space advances the cursor,

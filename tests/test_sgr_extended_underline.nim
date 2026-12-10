@@ -149,6 +149,33 @@ block dotted_and_dashed_are_cleared_by_resets:
 
   echo "test_sgr_extended_underline resets OK"
 
+block parameterless_sgr_is_a_full_reset:
+  ## `CSI m` has no parameter at all, and an omitted SGR parameter is its
+  ## default, 0 (ECMA-48 8.3.117): it is the same full reset as `CSI 0 m`.
+  ## It ends a dotted or dashed run and clears the underline colour, as the
+  ## explicit `0` above does.
+  var s = newScreen(2, 40)
+  s.feed("\x1b[4:4mA\x1b[mB")
+  s.feed("\x1b[4:5mC\x1b[mD")
+  s.feed("\x1b[58:2::200:100:50mE\x1b[mF")
+  s.feed("\x1b[58:5:9mG\x1b[mH")
+  doAssert s.cellAt(0, 0).underline == usDotted
+  doAssert s.cellAt(0, 1).underline == usNone,
+    "dotted, then `CSI m`: " & $s.cellAt(0, 1).underline
+  doAssert s.cellAt(0, 1).extUnderline == usNone,
+    "dotted, then `CSI m`: extUnderline=" & $s.cellAt(0, 1).extUnderline
+  doAssert s.cellAt(0, 2).underline == usDashed
+  doAssert s.cellAt(0, 3).underline == usNone,
+    "dashed, then `CSI m`: " & $s.cellAt(0, 3).underline
+  doAssert s.cellAt(0, 4).underlineColor == Color(kind: ckRgb, r: 200, g: 100, b: 50)
+  doAssert s.cellAt(0, 5).underlineColor == colDefault,
+    "58:2 colour, then `CSI m`: " & $s.cellAt(0, 5).underlineColor.kind
+  doAssert s.cellAt(0, 6).underlineColor == Color(kind: ckIndexed, idx: 9)
+  doAssert s.cellAt(0, 7).underlineColor == colDefault,
+    "58:5 colour, then `CSI m`: " & $s.cellAt(0, 7).underlineColor.kind
+
+  echo "test_sgr_extended_underline parameterless reset OK"
+
 block dotted_covers_exactly_the_written_cells:
   ## The style lands on the cells the text occupied, not on the cell the
   ## cursor stops at afterwards.

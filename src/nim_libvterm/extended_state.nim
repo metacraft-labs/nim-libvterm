@@ -840,7 +840,13 @@ proc handleSgrArgs(e: var ExtendedState; args: openArray[clong]) =
   ##   * `59`          -- reset underline color to default (foreground).
   ##
   ## A leading `0` (full SGR reset) clears both the style and color
-  ## pens, matching `CSI 0 m` semantics.
+  ## pens, matching `CSI 0 m` semantics. A bare `CSI m` is that same
+  ## reset -- an omitted SGR parameter is 0 (ECMA-48 8.3.117), and
+  ## libvterm resets its own pen for it -- but it arrives here with no
+  ## args at all, so it is handled as `[0]` before the loop.
+  if args.len == 0:
+    handleSgrArgs(e, [clong(0)])
+    return
   var i = 0
   while i < args.len:
     let raw = args[i].uint32
