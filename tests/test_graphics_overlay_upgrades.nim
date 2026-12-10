@@ -154,3 +154,84 @@ block dec_2026_balanced_tracking:
   doAssert not stBad.balanced
 
 echo "test_graphics_overlay_upgrades OK"
+
+proc placeholderAt(s: Screen; row, col: int): KittyPlaceholderCell =
+  let p = s.kittyPlaceholderAt(row, col)
+  doAssert p.isSome, "no placeholder at (" & $row & "," & $col & ")"
+  p.get
+
+block placeholder_image_id_from_foreground:
+  ## The image id is the foreground colour: 256-colour index, or 24-bit RGB
+  ## in either the `;` or the `:` form; a third diacritic supplies the most
+  ## significant byte; the default foreground means id 0.
+  var s = newScreen(6, 20)
+  s.feed("\x1b[38;5;42m")
+  s.feed(PlaceholderUtf8 & Dia0 & Dia0)
+  doAssert placeholderAt(s, 0, 0).imageId == 42'u32,
+    "38;5;42 -> " & $placeholderAt(s, 0, 0).imageId
+
+  s.feed("\x1b[2;1H\x1b[38:2:1:2:3m")
+  s.feed(PlaceholderUtf8 & Dia0 & Dia0)
+  doAssert placeholderAt(s, 1, 0).imageId == 0x010203'u32,
+    "38:2:1:2:3 -> " & $placeholderAt(s, 1, 0).imageId
+
+  s.feed("\x1b[3;1H\x1b[38;5;3m")
+  s.feed(PlaceholderUtf8 & Dia0 & Dia0 & Dia1)
+  doAssert placeholderAt(s, 2, 0).imageId == ((1'u32 shl 24) or 3'u32),
+    "MSB diacritic -> " & $placeholderAt(s, 2, 0).imageId
+
+  s.feed("\x1b[4;1H\x1b[38;5;42m\x1b[39m")
+  s.feed(PlaceholderUtf8 & Dia0 & Dia0)
+  doAssert placeholderAt(s, 3, 0).imageId == 0'u32,
+    "after SGR 39 -> " & $placeholderAt(s, 3, 0).imageId
+
+  echo "test_graphics_overlay_upgrades placeholder image id OK"
+
+block placeholder_placement_id_from_underline_color:
+  var s = newScreen(4, 20)
+  s.feed("\x1b[38;5;3m\x1b[58:5:7m")
+  s.feed(PlaceholderUtf8 & Dia0 & Dia0)
+  let p = placeholderAt(s, 0, 0)
+  doAssert p.imageId == 3'u32
+  doAssert p.placementId == 7'u32, "placementId=" & $p.placementId
+
+  echo "test_graphics_overlay_upgrades placeholder placement id OK"
+
+block placeholder_position_tracking:
+  ## Placeholder cells land where the terminal draws them: one row-only
+  ## diacritic continues the previous column, a space advances the cursor,
+  ## CR returns to column 0, CR LF moves to the next row, and the last
+  ## column wraps.
+  var s = newScreen(4, 6)
+  s.feed("\x1b[38;5;9m")
+  s.feed(PlaceholderUtf8 & Dia0 & PlaceholderUtf8 & Dia0)
+  doAssert placeholderAt(s, 0, 1).imageRow == 0
+  doAssert placeholderAt(s, 0, 1).imageCol == 1,
+    "row-only diacritic col=" & $placeholderAt(s, 0, 1).imageCol
+
+  s.feed("\x1b[2;1H")
+  s.feed(PlaceholderUtf8 & Dia0 & Dia0 & " " & PlaceholderUtf8)
+  doAssert s.kittyPlaceholderAt(1, 1).isNone
+  doAssert placeholderAt(s, 1, 2).imageCol == 0, "after a space"
+
+  s.feed("\x1b[3;3H")
+  s.feed(PlaceholderUtf8 & Dia0 & Dia0 & "\r" & PlaceholderUtf8 & Dia1 & Dia1)
+  doAssert placeholderAt(s, 2, 0).imageRow == 1, "after CR"
+  doAssert placeholderAt(s, 2, 2).imageRow == 0
+  doAssert s.kittyPlaceholderAt(2, 3).isNone
+
+  s.feed("\x1b[1;5H")
+  s.feed(PlaceholderUtf8 & Dia2 & Dia0 & "\r\n" & PlaceholderUtf8 & Dia2 & Dia1)
+  doAssert placeholderAt(s, 0, 4).imageRow == 2
+  doAssert placeholderAt(s, 1, 0).imageRow == 2, "after CR LF"
+  doAssert placeholderAt(s, 1, 0).imageCol == 1
+
+  # A placeholder in the last column is followed by one at the start of
+  # the next row.
+  var w = newScreen(3, 4)
+  w.feed("\x1b[38;5;9m\x1b[1;4H")
+  w.feed(PlaceholderUtf8 & Dia1 & Dia0 & PlaceholderUtf8 & Dia1 & Dia1)
+  doAssert placeholderAt(w, 0, 3).imageCol == 0
+  doAssert placeholderAt(w, 1, 0).imageCol == 1, "wrapped placeholder"
+
+  echo "test_graphics_overlay_upgrades placeholder positions OK"
