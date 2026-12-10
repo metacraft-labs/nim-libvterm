@@ -102,3 +102,79 @@ block kitty_f24_rgb_through_apc:
            img.pixels[14] == 255 and img.pixels[15] == 255
 
 echo "test_apc_kitty_ingest OK"
+
+proc kittyPixel(id: int; extra = ""): string =
+  ## One opaque 1x1 RGBA Kitty image with id `id`, transmitted and placed.
+  "\x1b_Ga=T,f=32,s=1,v=1,i=" & $id & extra & ";" &
+    base64.encode("\xff\x00\x00\xff") & "\x1b\\"
+
+block transmit_only_registers:
+  ## `a=t` (transmit without displaying) still makes the image known by id.
+  var s = newScreen(10, 40)
+  s.feed("\x1b_Ga=t,f=32,s=1,v=1,i=21;" & base64.encode("\x00\xff\x00\xff") & "\x1b\\")
+  let r = s.kittyImageById(21)
+  doAssert r.isSome, "a=t did not register image 21"
+  doAssert s.imageData(r.get).width == 1
+
+  echo "test_apc_kitty_ingest a=t OK"
+
+block delete_by_id_and_all:
+  ## `a=d` with d=I removes one image's placements; d=A removes every Kitty
+  ## placement but leaves other protocols' images on screen.
+  var s = newScreen(10, 40)
+  s.feed(kittyPixel(1))
+  s.feed("\x1b[3;1H" & kittyPixel(2))
+  s.feed("\x1b[5;1H\x1bPq#1;2;0;0;100#1~~\x1b\\")
+  doAssert s.imageAt(0, 0).isSome and s.imageAt(2, 0).isSome and
+    s.imageAt(4, 0).isSome
+
+  s.feed("\x1b_Ga=d,d=I,i=1\x1b\\")
+  doAssert s.imageAt(0, 0).isNone, "d=I left image 1 on screen"
+  doAssert s.kittyImageById(1).isNone
+  doAssert s.imageAt(2, 0).isSome, "d=I removed another image"
+
+  s.feed("\x1b_Ga=d,d=A\x1b\\")
+  doAssert s.imageAt(2, 0).isNone, "d=A left a Kitty image on screen"
+  doAssert s.kittyImageById(2).isNone
+  doAssert s.imageAt(4, 0).isSome, "d=A removed a Sixel image"
+
+  # The default delete (d=a) also spares non-Kitty images.
+  var t = newScreen(10, 40)
+  t.feed(kittyPixel(5))
+  t.feed("\x1b[5;1H\x1bPq#1;2;0;0;100#1~~\x1b\\")
+  t.feed("\x1b_Ga=d\x1b\\")
+  doAssert t.imageAt(0, 0).isNone
+  doAssert t.imageAt(4, 0).isSome, "a=d removed a Sixel image"
+
+  echo "test_apc_kitty_ingest delete OK"
+
+block chunked_upload_is_placed_at_the_cursor:
+  var s = newScreen(10, 40)
+  let b64 = base64.encode("\xff\x00\x00\xff")
+  s.feed("\x1b[4;3H\x1b_Ga=T,f=32,s=1,v=1,i=30,m=1;" & b64[0 ..< 4] & "\x1b\\")
+  s.feed("\x1b_Gm=0;" & b64[4 .. ^1] & "\x1b\\")
+  let r = s.kittyImageById(30)
+  doAssert r.isSome
+  doAssert s.imageAt(3, 2) == r, "chunked image not at the cursor (3,2)"
+  doAssert s.imageAt(0, 0).isNone
+  let p = s.imageData(r.get).placement
+  doAssert p.row == 3 and p.col == 2, "placement=" & $p
+
+  echo "test_apc_kitty_ingest chunked placement OK"
+
+block frame_without_number_appends:
+  ## `a=f` without `r=` adds a new frame, numbered after the last one.
+  var s = newScreen(10, 40)
+  s.feed(kittyPixel(40))
+  let patch = base64.encode("\x00\x00\xff\xff")
+  s.feed("\x1b_Ga=f,i=40,f=32,s=1,v=1;" & patch & "\x1b\\")
+  var img = s.imageData(s.kittyImageById(40).get)
+  doAssert img.frameCount == 2 and img.lastFrameNum == 2,
+    "frames=" & $img.frameCount & " last=" & $img.lastFrameNum
+  doAssert img.pixels[0 .. 3] == @[0'u8, 0, 255, 255]
+  s.feed("\x1b_Ga=f,i=40,f=32,s=1,v=1;" & patch & "\x1b\\")
+  img = s.imageData(s.kittyImageById(40).get)
+  doAssert img.frameCount == 3 and img.lastFrameNum == 3,
+    "frames=" & $img.frameCount & " last=" & $img.lastFrameNum
+
+  echo "test_apc_kitty_ingest a=f numbering OK"
