@@ -127,3 +127,68 @@ block dashed_run_among_plain:
     doAssert c.underline == usNone, "tail col=" & $col
 
 echo "test_sgr_extended_underline OK"
+
+block dotted_and_dashed_are_cleared_by_resets:
+  ## Every underline reset form ends a dotted/dashed run: SGR 0, SGR 4:0,
+  ## SGR 24, and an SGR whose last parameter is empty (an empty parameter
+  ## means 0, i.e. reset).
+  var s = newScreen(2, 40)
+  s.feed("\x1b[4:4mA\x1b[0mB")
+  s.feed("\x1b[4:5mC\x1b[4:0mD")
+  s.feed("\x1b[4:4mE\x1b[24mF")
+  s.feed("\x1b[4:4mG\x1b[4:5;mH")
+  doAssert s.cellAt(0, 0).underline == usDotted
+  doAssert s.cellAt(0, 1).underline == usNone, "after SGR 0: " & $s.cellAt(0, 1).underline
+  doAssert s.cellAt(0, 2).underline == usDashed
+  doAssert s.cellAt(0, 3).underline == usNone, "after 4:0: " & $s.cellAt(0, 3).underline
+  doAssert s.cellAt(0, 4).underline == usDotted
+  doAssert s.cellAt(0, 5).underline == usNone, "after 24: " & $s.cellAt(0, 5).underline
+  doAssert s.cellAt(0, 6).underline == usDotted
+  doAssert s.cellAt(0, 7).underline == usNone,
+    "after `4:5;` (trailing empty = reset): " & $s.cellAt(0, 7).underline
+
+  echo "test_sgr_extended_underline resets OK"
+
+block dotted_covers_exactly_the_written_cells:
+  ## The style lands on the cells the text occupied, not on the cell the
+  ## cursor stops at afterwards.
+  var s = newScreen(2, 40)
+  s.feed("\x1b[4:4mab\x1b[4:0m")
+  doAssert s.cellAt(0, 0).underline == usDotted
+  doAssert s.cellAt(0, 1).underline == usDotted
+  doAssert s.cellAt(0, 2).underline == usNone,
+    "the cell after the run: " & $s.cellAt(0, 2).underline
+
+  echo "test_sgr_extended_underline exact extent OK"
+
+block dotted_run_that_wraps:
+  ## A dotted run that wraps onto the next row stays dotted from that row's
+  ## first column.
+  var s = newScreen(3, 10)
+  s.feed("\x1b[1;9H\x1b[4:4mabcd\x1b[4:0m")
+  doAssert s.cellAt(0, 8).rune == Rune(uint32('a'))
+  doAssert s.cellAt(1, 1).rune == Rune(uint32('d'))
+  for (r, c) in [(0, 8), (0, 9), (1, 0), (1, 1)]:
+    doAssert s.cellAt(r, c).underline == usDotted,
+      "(" & $r & "," & $c & ")=" & $s.cellAt(r, c).underline
+  doAssert s.cellAt(1, 2).underline == usNone
+  doAssert s.cellAt(0, 7).underline == usNone
+
+  echo "test_sgr_extended_underline wrap OK"
+
+block cursor_jump_inside_a_feed:
+  ## A cursor-position sequence inside the fed bytes moves where the style
+  ## lands: only the cells written after the jump are dotted.
+  var s = newScreen(3, 20)
+  s.feed("\x1b[4:4m")
+  s.feed("\x1b[2;5HAB")
+  doAssert s.cellAt(1, 4).underline == usDotted
+  doAssert s.cellAt(1, 5).underline == usDotted
+  for c in 0 .. 19:
+    doAssert s.cellAt(0, c).underline == usNone,
+      "(0," & $c & ") was skipped by the jump: " & $s.cellAt(0, c).underline
+  for c in 0 .. 3:
+    doAssert s.cellAt(1, c).underline == usNone,
+      "(1," & $c & ") was skipped by the jump: " & $s.cellAt(1, c).underline
+
+  echo "test_sgr_extended_underline cursor jump OK"
