@@ -50,3 +50,33 @@ block:
   doAssert e.underline == usSingle
 
   echo "test_libvterm_sgr_color_full_palette OK"
+
+block remaining_boolean_attributes:
+  ## SGR 5 (blink), 8 (conceal) and 9 (strike) each surface as their own
+  ## `CellAttr`, and only on the cells written while they were set.
+  var s = newScreen(2, 40)
+  s.feed("\x1b[5mB\x1b[0m\x1b[8mC\x1b[0m\x1b[9mS\x1b[0mn")
+  doAssert s.cellAt(0, 0).attrs == {caBlink}, "blink: " & $s.cellAt(0, 0).attrs
+  doAssert s.cellAt(0, 1).attrs == {caConceal}, "conceal: " & $s.cellAt(0, 1).attrs
+  doAssert s.cellAt(0, 2).attrs == {caStrike}, "strike: " & $s.cellAt(0, 2).attrs
+  doAssert s.cellAt(0, 3).attrs == {}, "plain: " & $s.cellAt(0, 3).attrs
+
+  echo "test_libvterm_sgr_color_full_palette attrs OK"
+
+block default_colors_are_ckdefault:
+  ## Cells that were never coloured -- and cells written after SGR 39/49 --
+  ## report both colours as `ckDefault`, not as a concrete RGB value.
+  var s = newScreen(2, 40)
+  let blank = s.cellAt(1, 5)
+  doAssert blank.fg.kind == ckDefault, "blank fg=" & $blank.fg.kind
+  doAssert blank.bg.kind == ckDefault, "blank bg=" & $blank.bg.kind
+
+  s.feed("\x1b[31;42mA\x1b[39;49mB")
+  let a = s.cellAt(0, 0)
+  doAssert a.fg == Color(kind: ckIndexed, idx: 1)
+  doAssert a.bg == Color(kind: ckIndexed, idx: 2)
+  let b = s.cellAt(0, 1)
+  doAssert b.fg.kind == ckDefault, "fg after 39=" & $b.fg.kind
+  doAssert b.bg.kind == ckDefault, "bg after 49=" & $b.bg.kind
+
+  echo "test_libvterm_sgr_color_full_palette default colours OK"
