@@ -20,3 +20,21 @@ block:
   doAssert s.workingDirectory() == "/var/tmp"
 
   echo "test_osc7_cwd OK"
+
+block:
+  # Empty host (`file:///path`, what most shells emit) keeps the full path.
+  var s = newScreen(2, 40)
+  s.feed("\x1b]7;file:///home/user/src\x1b\\")
+  doAssert s.workingDirectory() == "/home/user/src",
+    "cwd=" & s.workingDirectory()
+
+  # A file URI with a host but no path names no directory.
+  s.feed("\x1b]7;file://hostonly\x1b\\")
+  doAssert s.workingDirectory() == "", "cwd=" & s.workingDirectory()
+
+  # An OSC 7 split across two feeds is reassembled.
+  s.feed("\x1b]7;file://host/ho")
+  s.feed("me/split\x1b\\")
+  doAssert s.workingDirectory() == "/home/split", "cwd=" & s.workingDirectory()
+
+  echo "test_osc7_cwd edge cases OK"
