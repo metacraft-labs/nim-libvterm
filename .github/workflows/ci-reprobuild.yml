@@ -211,6 +211,13 @@ jobs:
         shell: bash
         run: python3 tests/test_native_arm_job_env.py
 
+      - name: Verify the Linux ARM bootstrap receipt marks what it could not collect
+        # Runs the collector of the failure-only step above against scratch
+        # checkouts, in this job's own cgroup.
+        if: matrix.os == 'linux'
+        shell: bash
+        run: bash tests/test_linux_arm_bootstrap_receipt.sh
+
       - name: Provision the owning native Windows x64 SDK
         if: runner.os == 'Windows' && matrix.arch == 'x64'
         shell: pwsh

@@ -237,6 +237,12 @@ bench-quick:
 test-dev-shell:
     bash tests/test_dev_shell_writes_nothing_elsewhere.sh
 
+# The Linux ARM bootstrap failure receipt collects every item it can, cpu.stat
+# among the cgroup counters, and lists each missing one in unobserved.txt. Runs
+# the collector against scratch checkouts; needs Linux, Bash, Git and coreutils.
+test-linux-arm-bootstrap-receipt:
+    bash tests/test_linux_arm_bootstrap_receipt.sh
+
 # Compile the CI engine's real reader (the fleet Reprobuild pin) against the
 # shipping lock. Needs adjacent metacraft-github-actions (pins/reprobuild.json)
 # and Reprobuild Git checkouts, the latter containing the pinned revision
