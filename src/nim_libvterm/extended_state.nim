@@ -1029,10 +1029,12 @@ proc handleCsi*(e: var ExtendedState; leader: string;
     handleSgrArgs(e, args)
     return
 
-  # Modify-other-keys: CSI > 4 ; N m
-  if leader == ">" and command == 'm' and args.len >= 2:
+  # Modify-other-keys: CSI > 4 ; N m. With N omitted (CSI > 4 m) xterm
+  # resets the resource to its initial value, which is 0 here.
+  if leader == ">" and command == 'm' and args.len >= 1:
     let p = int(args[0].uint32 and not (uint32(1) shl 31))
-    let n = int(args[1].uint32 and not (uint32(1) shl 31))
+    let n =
+      if args.len >= 2: int(args[1].uint32 and not (uint32(1) shl 31)) else: 0
     if p == 4:
       e.modifyKeysLevel = n
     return
