@@ -714,9 +714,11 @@ proc commitKittyCommand(e: var ExtendedState; header: Table[string, string];
   img.lastFrameNum = 1
 
   # Virtual (`U=1`) placements do NOT paint the cursor cell directly; they bind
-  # to `U+10EEEE` Unicode placeholder cells by `kittyImageId`.
+  # to `U+10EEEE` Unicode placeholder cells by `kittyImageId`. `a=t` transmits
+  # without displaying, so it paints no cell either.
+  let paintsCells = action != "t" and not isVirtual
   let refId = registerImagePlacement(e, img, curRow, curCol,
-                                     stampGrid = not isVirtual,
+                                     stampGrid = paintsCells,
                                      explicitCols = colsCell,
                                      explicitRows = rowsCell)
   if kittyId != 0'u32:

@@ -118,6 +118,29 @@ block transmit_only_registers:
 
   echo "test_apc_kitty_ingest a=t OK"
 
+block transmit_only_is_not_placed:
+  ## `a=t` transmits without displaying: no cell shows the image, whether it
+  ## comes in one piece or in chunks (the first chunk carries the action).
+  ## `a=T`, the same upload with display, lands at the cursor.
+  let pixel = base64.encode("\x00\xff\x00\xff")
+  var s = newScreen(10, 40)
+  s.feed("\x1b[3;5H\x1b_Ga=t,f=32,s=1,v=1,i=22;" & pixel & "\x1b\\")
+  s.feed("\x1b[6;9H\x1b_Ga=t,f=32,s=1,v=1,i=23,m=1;" & pixel[0 ..< 4] & "\x1b\\")
+  s.feed("\x1b_Gm=0;" & pixel[4 .. ^1] & "\x1b\\")
+  doAssert s.kittyImageById(22).isSome and s.kittyImageById(23).isSome,
+    "a=t did not register images 22 and 23"
+  for row in 0 ..< 10:
+    for col in 0 ..< 40:
+      doAssert s.imageAt(row, col).isNone, "a=t placed image " &
+        $s.imageAt(row, col).get & " at (" & $row & "," & $col & ")"
+
+  s.feed("\x1b[3;5H\x1b_Ga=T,f=32,s=1,v=1,i=24;" & pixel & "\x1b\\")
+  doAssert s.kittyImageById(24).isSome
+  doAssert s.imageAt(2, 4) == s.kittyImageById(24),
+    "a=T did not place image 24 at the cursor (2,4)"
+
+  echo "test_apc_kitty_ingest a=t not placed OK"
+
 block delete_by_id_and_all:
   ## `a=d` with d=I removes one image's placements; d=A removes every Kitty
   ## placement but leaves other protocols' images on screen.
