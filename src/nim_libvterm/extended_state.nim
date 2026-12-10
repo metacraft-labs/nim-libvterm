@@ -522,7 +522,11 @@ proc handleDcs*(e: var ExtendedState; command: cstring; commandlen: int;
     e.dcsBuf.setLen(oldLen + nbytes)
     copyMem(e.dcsBuf[oldLen].addr, str, nbytes)
   if final:
-    if e.dcsActive and e.dcsFinalByte == 'q':
+    # Sixel is `DCS Pa ; Pb ; Ph q`: numeric parameters, then the final
+    # `q`. Other DCS functions end in `q` behind an intermediate byte --
+    # XTGETTCAP is `DCS + q Pt ST` -- and are not images.
+    if e.dcsActive and e.dcsFinalByte == 'q' and
+        e.dcsCommandBuf[0 ..< ^1].allCharsInSet({'0'..'9', ';'}):
       dispatchSixel(e, e.dcsCommandBuf, e.dcsBuf, curRow, curCol)
     e.dcsBuf.setLen(0)
     e.dcsCommandBuf.setLen(0)

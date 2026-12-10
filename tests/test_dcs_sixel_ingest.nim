@@ -101,3 +101,23 @@ block sixel_params_and_strips:
   doAssert s.imageData(ImageRef(strips[2].imageRef)).sixelStripCount == 2
 
   echo "test_dcs_sixel_ingest params/strips OK"
+
+block xtgettcap_query_is_not_a_sixel_image:
+  ## `DCS + q Pt ST` is XTGETTCAP, a termcap/terminfo query, not Sixel
+  ## (`DCS Pa ; Pb ; Ph q`), although its command ends in `q` too. It
+  ## registers no image and leaves the cell at the cursor empty; a real
+  ## Sixel there afterwards still registers.
+  var s = newScreen(10, 40)
+  s.feed("\x1b[3;5H") # cursor to (2, 4)
+  s.feed("\x1bP+q544e;436f\x1b\\") # XTGETTCAP for `TN` and `Co`
+  doAssert s.images().len == 0,
+    "XTGETTCAP registered " & $s.images().len & " image(s)"
+  doAssert s.imageAt(2, 4).isNone, "XTGETTCAP placed an image at the cursor"
+  doAssert s.sixelStrips().len == 0, "XTGETTCAP logged a Sixel strip"
+
+  s.feed("\x1bPq#1;2;0;0;100#1~~\x1b\\")
+  let imgs = s.images()
+  doAssert imgs.len == 1, "expected one image, got " & $imgs.len
+  doAssert s.imageAt(2, 4) == some(imgs[0])
+
+  echo "test_dcs_sixel_ingest XTGETTCAP OK"
