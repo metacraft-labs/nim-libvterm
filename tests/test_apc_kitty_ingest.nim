@@ -160,6 +160,20 @@ block chunked_upload_is_placed_at_the_cursor:
   let p = s.imageData(r.get).placement
   doAssert p.row == 3 and p.col == 2, "placement=" & $p
 
+
+  # The placement belongs to the cursor where the transmission started,
+  # even if the cursor moves before the final chunk arrives.
+  var m = newScreen(10, 40)
+  m.feed("\x1b[4;3H\x1b_Ga=T,f=32,s=1,v=1,i=31,m=1;" & b64[0 ..< 4] & "\x1b\\")
+  m.feed("\x1b[8;1H")
+  m.feed("\x1b_Gm=0;" & b64[4 .. ^1] & "\x1b\\")
+  let mr = m.kittyImageById(31)
+  doAssert mr.isSome
+  doAssert m.imageAt(3, 2) == mr, "chunked image not at the first chunk's cursor"
+  doAssert m.imageAt(7, 0).isNone, "chunked image placed at the last chunk's cursor"
+  let mp = m.imageData(mr.get).placement
+  doAssert mp.row == 3 and mp.col == 2, "placement=" & $mp
+
   echo "test_apc_kitty_ingest chunked placement OK"
 
 block frame_without_number_appends:
