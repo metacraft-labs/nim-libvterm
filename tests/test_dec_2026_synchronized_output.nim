@@ -16,3 +16,19 @@ block:
   doAssert not s.synchronizedOutput()
 
   echo "test_dec_2026_synchronized_output OK"
+
+block:
+  ## An end without a matching begin makes the stream unbalanced even when
+  ## the begin/end counts later even out.
+  var s = newScreen(2, 40)
+  doAssert s.synchronizedOutputBalanced()
+  s.feed("\x1b[?2026l") # stray end
+  s.feed("\x1b[?2026h\x1b[?2026h\x1b[?2026l") # begin, begin, end
+  let st = s.synchronizedOutputStats()
+  doAssert not st.active
+  doAssert st.beginCount == 2 and st.endCount == 2, $st
+  doAssert st.unmatchedEnds == 1, $st
+  doAssert not st.balanced, $st
+  doAssert not s.synchronizedOutputBalanced()
+
+  echo "test_dec_2026_synchronized_output unmatched end OK"

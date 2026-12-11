@@ -36,3 +36,29 @@ block:
   doAssert notes[500].body == "n" & $(976 + 500)
 
   echo "test_osc9_notification bounded-queue OK"
+
+block:
+  ## OSC 99 without a `;` carries a body only; OSC 9 / 99 split across
+  ## feeds arrive as one notification with the whole text.
+  var s = newScreen(2, 40)
+  s.feed("\x1b]99;just a body\x07")
+  doAssert s.notifications().len == 1
+  doAssert s.notifications()[0].body == "just a body",
+    "body=" & s.notifications()[0].body
+  doAssert s.notifications()[0].metadata == ""
+
+  s.feed("\x1b]9;first ha")
+  s.feed("lf, second half\x07")
+  doAssert s.notifications().len == 2
+  doAssert s.notifications()[1].body == "first half, second half",
+    "body=" & s.notifications()[1].body
+
+  s.feed("\x1b]99;i=1:d=0;split bo")
+  s.feed("dy\x07")
+  doAssert s.notifications().len == 3
+  doAssert s.notifications()[2].metadata == "i=1:d=0",
+    "metadata=" & s.notifications()[2].metadata
+  doAssert s.notifications()[2].body == "split body",
+    "body=" & s.notifications()[2].body
+
+  echo "test_osc9_notification no-metadata/split OK"
