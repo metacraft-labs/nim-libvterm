@@ -82,3 +82,22 @@ block sixel_with_params_q:
   doAssert img.pixels[b2 + 2] == 0
 
 echo "test_dcs_sixel_ingest OK"
+
+block sixel_params_and_strips:
+  ## P1;P2;P3 are reported as given, and only a Sixel directly below the
+  ## previous one (same column, later row) continues its strip.
+  var s = newScreen(10, 40)
+  s.feed("\x1bP0;1;8q#1;2;0;0;100#1~~\x1b\\")
+  s.feed("\x1bPq#1;2;0;0;100#1~~\x1b\\") # same cell again: a new strip
+  s.feed("\x1b[2;1H\x1bPq#1;2;0;0;100#1~~\x1b\\")
+  let strips = s.sixelStrips()
+  doAssert strips.len == 3
+  doAssert strips[0].p1 == 0 and strips[0].p2 == 1 and strips[0].p3 == 8,
+    "params=" & $strips[0]
+  let first = s.imageData(ImageRef(strips[0].imageRef))
+  doAssert first.sixelP1 == 0 and first.sixelP2 == 1 and first.sixelP3 == 8
+  doAssert s.imageData(ImageRef(strips[1].imageRef)).sixelStripCount == 1,
+    "same-row sixel continued a strip"
+  doAssert s.imageData(ImageRef(strips[2].imageRef)).sixelStripCount == 2
+
+  echo "test_dcs_sixel_ingest params/strips OK"
