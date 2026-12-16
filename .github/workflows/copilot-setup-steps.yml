@@ -1,0 +1,22 @@
+# Copilot coding agent setup: restore the public Reprobuild bundle of this
+# repository so the agent starts with the Nix dev shell and Reprobuild's action
+# cache in place (agent-harbor CEBP pilot; bundle repo
+# metacraft-labs/repro-cloud-bundles). The job name is fixed by GitHub.
+name: Copilot Setup Steps
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+jobs:
+  copilot-setup-steps:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore the Reprobuild bundle
+        run: curl --proto '=https' -fsSL https://raw.githubusercontent.com/metacraft-labs/repro-cloud-bundles/main/cloud-setup.sh | bash -s -- nim-libvterm --activate
+      - name: Setup metrics
+        run: cat ~/.cebp/setup.json

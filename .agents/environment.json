@@ -1,0 +1,3 @@
+{
+  "install": "curl --proto '=https' -fsSL https://raw.githubusercontent.com/metacraft-labs/repro-cloud-bundles/main/cloud-setup.sh | bash -s -- nim-libvterm --activate"
+}
