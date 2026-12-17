@@ -74,7 +74,7 @@
 ## extraction gates: the whole corpus is portable-and-runnable here and
 ## every edge is unconditionally in the graph. (Mirrors what the repo's
 ## own ``just test`` runs — the ``Justfile`` ``tests`` list is exactly
-## these 45 files; the two remaining ``tests/*.nim`` — ``test_helpers.nim``
+## these 47 files; the two remaining ``tests/*.nim`` — ``test_helpers.nim``
 ## and ``fixtures_jpeg_gif.nim`` — are IMPORTED helper modules with no
 ## ``suite``/``test`` body, not standalone tests, so they get no edge.)
 ##
@@ -126,7 +126,7 @@ type
     binary: string
 
 # The corpus — one entry per ``tests/test_*.nim`` standalone test file.
-# Mirrors the ``Justfile`` ``tests`` list one-for-one (45 files). Every
+# Mirrors the ``Justfile`` ``tests`` list one-for-one (47 files). Every
 # entry compiles + runs to exit 0 on this Linux host (see the module
 # docstring's platform-gating note), so there is a single unconditional
 # list — no per-OS partition.
@@ -157,6 +157,8 @@ const libvtermTestSpecs: seq[LibvtermTestSpec] = @[
     binary: "build/test-bin/test_csi_more_than_16_params"),
   LibvtermTestSpec(source: "tests/test_csi_param_digit_overflow.nim",
     binary: "build/test-bin/test_csi_param_digit_overflow"),
+  LibvtermTestSpec(source: "tests/test_sgr_prescan_arg_cap.nim",
+    binary: "build/test-bin/test_sgr_prescan_arg_cap"),
   LibvtermTestSpec(source: "tests/test_kitty_keyboard.nim",
     binary: "build/test-bin/test_kitty_keyboard"),
   LibvtermTestSpec(source: "tests/test_modify_other_keys.nim",
