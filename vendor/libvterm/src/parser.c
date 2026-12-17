@@ -218,26 +218,46 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
 
       /* fallthrough */
     case CSI_ARGS:
-      /* Numerical value of argument */
+      /* Numerical value of argument. argi == CSI_ARGS_MAX means an earlier
+         ';' or ':' already filled every slot; further digits belong to a
+         parameter this parser does not store. */
       if(c >= '0' && c <= '9') {
-        if(vt->parser.v.csi.args[vt->parser.v.csi.argi] == CSI_ARG_MISSING)
-          vt->parser.v.csi.args[vt->parser.v.csi.argi] = 0;
-        vt->parser.v.csi.args[vt->parser.v.csi.argi] *= 10;
-        vt->parser.v.csi.args[vt->parser.v.csi.argi] += c - '0';
+        if(vt->parser.v.csi.argi < CSI_ARGS_MAX) {
+          if(vt->parser.v.csi.args[vt->parser.v.csi.argi] == CSI_ARG_MISSING)
+            vt->parser.v.csi.args[vt->parser.v.csi.argi] = 0;
+          vt->parser.v.csi.args[vt->parser.v.csi.argi] *= 10;
+          vt->parser.v.csi.args[vt->parser.v.csi.argi] += c - '0';
+        }
         break;
       }
       if(c == ':') {
+        /* ':' introduces a sub-parameter and occupies the next slot, the
+           same as ';'. Once the array is full, do not set FLAG_MORE on the
+           last stored parameter: consumers would then read one past
+           args[CSI_ARGS_MAX - 1]. */
+        if(vt->parser.v.csi.argi >= CSI_ARGS_MAX - 1) {
+          vt->parser.v.csi.argi = CSI_ARGS_MAX;
+          break;
+        }
         vt->parser.v.csi.args[vt->parser.v.csi.argi] |= CSI_ARG_FLAG_MORE;
         c = ';';
       }
       if(c == ';') {
+        if(vt->parser.v.csi.argi >= CSI_ARGS_MAX - 1) {
+          /* Ignore parameters beyond CSI_ARGS_MAX. Parking argi at the
+             limit keeps the dispatch count capped and stops later digits
+             from overwriting args[CSI_ARGS_MAX - 1]. */
+          vt->parser.v.csi.argi = CSI_ARGS_MAX;
+          break;
+        }
         vt->parser.v.csi.argi++;
         vt->parser.v.csi.args[vt->parser.v.csi.argi] = CSI_ARG_MISSING;
         break;
       }
 
       /* else fallthrough */
-      vt->parser.v.csi.argi++;
+      if(vt->parser.v.csi.argi < CSI_ARGS_MAX)
+        vt->parser.v.csi.argi++;
       vt->parser.intermedlen = 0;
       vt->parser.state = CSI_INTERMED;
     case CSI_INTERMED:
