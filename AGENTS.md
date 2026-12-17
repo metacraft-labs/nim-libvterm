@@ -103,6 +103,18 @@ nim_libvterm.nimble               # single-source-of-truth version
   (upstream at leonerd.org.uk is dormant). See
   `vendor/libvterm/PINNED_REVISION` for the exact git SHA.
 
+  The vendored tree is **patched locally** on top of that revision, so
+  re-vendoring must carry these forward (`git log -- vendor/libvterm`
+  lists them):
+  - `src/parser.c` keeps at most `CSI_ARGS_MAX` (16) CSI parameters and
+    ignores the rest, instead of writing past `args[]`
+    (`tests/test_csi_more_than_16_params.nim`).
+  - `src/parser.c` saturates each CSI parameter at `CSI_ARG_MISSING - 1`,
+    as Vim's copy of libvterm does (Vim patches 9.2.0288 and 9.2.0297).
+    `parseCsiArgs` in `src/nim_libvterm/screen.nim` applies the same
+    bound, so the two parsers agree
+    (`tests/test_csi_param_digit_overflow.nim`).
+
 - **Bit-field structs go through a C shim.** Nim cannot portably express
   C bit-fields like `unsigned int bold : 1;`. We expose every bit-field
   field via a tiny `nim_shim.c` getter. This keeps `cast` out of the

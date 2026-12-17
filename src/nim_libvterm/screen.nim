@@ -459,10 +459,19 @@ proc resize*(s: var Screen; rows, cols: int) =
 # Feeding bytes
 # ---------------------------------------------------------------------------
 
+const csiArgMax = clong((1 shl 31) - 2)
+  ## Largest value a CSI argument takes: libvterm's CSI_ARG_MISSING - 1.
+  ## Longer digit runs saturate here, matching the vendored parser.c.
+
 proc parseCsiArgs(bytes: openArray[byte]; start: int): tuple[args: seq[clong], next: int] =
   ## Parse semicolon/colon-separated decimal args. Returns the parsed args
   ## (with the CSI_ARG_FLAG_MORE bit set on every arg followed by a colon)
   ## and the index of the byte after the last digit/separator.
+  ##
+  ## Each value saturates at `csiArgMax`, as libvterm's parser does. A
+  ## run of 19 or more digits would otherwise raise OverflowDefect, and a
+  ## value of 2^31 or more would carry the MORE bit and be read as a
+  ## colon sub-parameter run.
   result.args = @[]
   var i = start
   var cur: clong = 0
@@ -470,7 +479,10 @@ proc parseCsiArgs(bytes: openArray[byte]; start: int): tuple[args: seq[clong], n
   while i < bytes.len:
     let b = bytes[i]
     if b >= 0x30 and b <= 0x39:
-      cur = cur * 10 + clong(int(b) - 0x30)
+      let digit = clong(int(b) - 0x30)
+      cur =
+        if cur > (csiArgMax - digit) div 10: csiArgMax
+        else: cur * 10 + digit
       sawDigit = true
       inc i
     elif b == 0x3B or b == 0x3A:  # ';' or ':'

@@ -223,10 +223,22 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
          parameter this parser does not store. */
       if(c >= '0' && c <= '9') {
         if(vt->parser.v.csi.argi < CSI_ARGS_MAX) {
-          if(vt->parser.v.csi.args[vt->parser.v.csi.argi] == CSI_ARG_MISSING)
-            vt->parser.v.csi.args[vt->parser.v.csi.argi] = 0;
-          vt->parser.v.csi.args[vt->parser.v.csi.argi] *= 10;
-          vt->parser.v.csi.args[vt->parser.v.csi.argi] += c - '0';
+          /* Saturate at CSI_ARG_MISSING - 1, as Vim's copy of libvterm
+             does (Vim patches 9.2.0288 and 9.2.0297). Unbounded, a long
+             digit run overflows `long`, and any value of 2^31 or more
+             sets CSI_ARG_FLAG_MORE, which SGR handlers then follow as a
+             sub-parameter chain. The same bound is applied by
+             parseCsiArgs in src/nim_libvterm/screen.nim. */
+          long arg_max = CSI_ARG_MISSING - 1;
+          long *arg = &vt->parser.v.csi.args[vt->parser.v.csi.argi];
+          int digit = c - '0';
+
+          if(*arg == CSI_ARG_MISSING)
+            *arg = 0;
+          if(*arg > (arg_max - digit) / 10)
+            *arg = arg_max;
+          else
+            *arg = *arg * 10 + digit;
         }
         break;
       }
