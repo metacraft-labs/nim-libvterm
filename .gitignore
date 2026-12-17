@@ -19,5 +19,7 @@ tests/test_*
 /build/test-bin/
 /build/nimcache/
 
-# Repro engine state that `just build` / `just test` (repro) write here.
+# Repro engine state that `just build` / `just test` (repro) write here,
+# and the dev environment `repro exec` / `repro shell` prepare here.
 /.repro/build/
+/.repro/dev-env/
