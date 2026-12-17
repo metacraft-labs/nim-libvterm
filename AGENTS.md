@@ -108,7 +108,12 @@ nim_libvterm.nimble               # single-source-of-truth version
   lists them):
   - `src/parser.c` keeps at most `CSI_ARGS_MAX` (16) CSI parameters and
     ignores the rest, instead of writing past `args[]`
-    (`tests/test_csi_more_than_16_params.nim`).
+    (`tests/test_csi_more_than_16_params.nim`). A `:` sub-parameter
+    occupies a slot the same way `;` does, and a separator that does not
+    fit leaves the MORE flag clear on the last stored parameter.
+    `parseCsiArgs` in `src/nim_libvterm/screen.nim` applies that same
+    cap, so the extended-SGR walker does not act on a parameter libvterm
+    ignored (`tests/test_sgr_prescan_arg_cap.nim`).
   - `src/parser.c` saturates each CSI parameter at `CSI_ARG_MISSING - 1`,
     as Vim's copy of libvterm does (Vim patches 9.2.0288 and 9.2.0297).
     `parseCsiArgs` in `src/nim_libvterm/screen.nim` applies the same
