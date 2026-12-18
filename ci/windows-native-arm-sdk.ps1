@@ -429,6 +429,10 @@ try {
   if((Tree $native) -ne $nativeTreeBefore -or (Tree $zlib.sdk) -ne $zlib.sdkTree -or (Source-State) -ne $sourceBefore){throw 'Native source/runtime changed through activation'}
   # Inspect the genuine resolved graph while all native package and profile
   # principals are still held. This is graph qualification, not corpus execution.
+  # `--tool-provisioning-for=nim=path`: this x64 engine (run under emulation)
+  # reads repro-tool-provisioning.toml's x86_64-windows table, which moves nim
+  # to the package tarball for the x64 lane; the flag outranks it and keeps the
+  # admitted native PATH Nim, as the repro build/test steps of this leg do.
   $reproPath=(Get-Command repro -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
   $reproHold=[IO.FileStream]::new($reproPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);$holds.Add($reproHold)
   $reproBeforeSHA=Hash-File $reproPath
@@ -448,7 +452,7 @@ try {
   }
   $nativeRunquotad=Build-NativeRunquota $reproPath $selectedPath
   if($VerifyNativeRunquotaControls){Confirm-NativeRunquotaPositive $nativeRunquotad}
-  $graphText=Run-Stage 'actual-native-profile-graph' $reproPath @('graph','test','--json','--tool-provisioning=path') $SourceRoot $selectedPath
+  $graphText=Run-Stage 'actual-native-profile-graph' $reproPath @('graph','test','--json','--tool-provisioning=path','--tool-provisioning-for=nim=path') $SourceRoot $selectedPath
   $graph=$graphText|ConvertFrom-Json -Depth 100
   if($graph.schemaId -ne 'reprobuild.graph.build.v1' -or $graph.toolProvisioning -ne 'path'){throw 'Foreign native graph provisioning'}
   $providerPath=[IO.Path]::GetFullPath($graph.providerBinaryPath,$SourceRoot)

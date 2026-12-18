@@ -26,6 +26,10 @@
 ## nim on any branch, and the canonical-nim import sits in the same block as
 ## the SDK import with no further guard. Either regression -- an SDK nim on any
 ## platform, or a guard that drops canonical nim somewhere -- fails a check.
+## Windows imports no SDK contribution, so this rule does not reach it: there
+## repro.nim imports canonical nim under its own guard and the alias
+## `nativeCanonicalNim`, which this test does not match
+## (tests/test_windows_nim_from_package.py checks that import).
 ##
 ## Plain `doAssert` checks, like the rest of this suite, rather than
 ## std/unittest: unittest's global console formatter is allocated at module

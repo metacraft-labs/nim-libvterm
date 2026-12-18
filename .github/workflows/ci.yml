@@ -102,7 +102,11 @@ jobs:
           # either workflow. The native Windows ARM64 SDK step passes the
           # engine setup-dev-env reports as -EngineRevision;
           # tests/test_native_arm_runquota_policy.py checks that, and derives
-          # the runquota and nim-shm-lease revisions from it.
+          # the runquota and nim-shm-lease revisions from it. Windows x64 does
+          # not take Nim from this engine's environment or from PATH: the
+          # committed repro-tool-provisioning.toml overrides `nim` to the
+          # reprobuild `nim` package's pinned tarball arm on x86_64-windows,
+          # so the Nim follows that package declaration, not the engine pin.
           gh-token: ${{ steps.ci_token.outputs.token }}
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           app-private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
@@ -207,6 +211,11 @@ jobs:
         shell: bash
         run: python3 tests/test_native_arm_corpus_census.py
 
+      - name: Verify Windows x64 takes Nim from the reprobuild nim package
+        if: matrix.os == 'linux'
+        shell: bash
+        run: python3 tests/test_windows_nim_from_package.py
+
       - name: Provision the owning native Windows x64 SDK
         if: runner.os == 'Windows' && matrix.arch == 'x64'
         shell: pwsh
@@ -261,7 +270,7 @@ jobs:
       - name: repro build
         # Build the owning complete 39-module terminal corpus.
         working-directory: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'native-owning-source' || '.' }}
-        run: ${{ runner.os != 'Windows' && 'nix develop . --no-update-lock-file --command repro build --tool-provisioning=path' || format('dev-exec repro build {0}', matrix.arch == 'arm64' && '--tool-provisioning=path' || '') }}
+        run: ${{ runner.os != 'Windows' && 'nix develop . --no-update-lock-file --command repro build --tool-provisioning=path' || format('dev-exec repro build {0}', matrix.arch == 'arm64' && '--tool-provisioning=path --tool-provisioning-for=nim=path' || '') }}
 
       - name: Refresh authentication before repro test
         if: runner.os != 'Windows'
@@ -274,19 +283,17 @@ jobs:
       - name: repro test
         # Materialises the `test` collection.
         working-directory: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'native-owning-source' || '.' }}
-        run: ${{ runner.os != 'Windows' && 'nix develop . --no-update-lock-file --command repro test --tool-provisioning=path' || format('dev-exec repro test {0}', matrix.arch == 'arm64' && '--tool-provisioning=path' || '') }}
+        run: ${{ runner.os != 'Windows' && 'nix develop . --no-update-lock-file --command repro test --tool-provisioning=path' || format('dev-exec repro test {0}', matrix.arch == 'arm64' && '--tool-provisioning=path --tool-provisioning-for=nim=path' || '') }}
 
       - name: Bind the action-selected native Windows Nim
-        # Kept after the `just` cross-checks were removed: besides binding the
-        # selected Nim, this step refuses a Windows Nim whose identity is not
-        # one of the reviewed digests recorded in the script. Retiring that
-        # gate is a separate, human decision.
+        # Refuses any Windows x64 Nim that is not the reprobuild `nim`
+        # package's pinned tarball (archive sha256, URL, lock identity,
+        # nim.exe digest, the prefix's cache identity record, and every
+        # bin/config/lib member against a fresh download of the pinned zip).
+        # It appends that prefix's bin to GITHUB_PATH for later steps.
         if: runner.os == 'Windows' && runner.arch == 'X64'
         shell: pwsh
         working-directory: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'native-owning-source' || '.' }}
-        env:
-          REPRO_COMMIT: ${{ steps.dev-env.outputs.repro-commit }}
-          REPRO_ORIGIN: ${{ steps.dev-env.outputs.repro-origin }}
         run: ./.github/scripts/bind-selected-native-nim.ps1
 
       # `just build` / `just test` are `repro build` / `repro test`, the two

@@ -271,3 +271,10 @@ test-workflow-step-refs:
 # original thirty-nine. Needs python3 only.
 test-native-arm-corpus-census:
     python3 tests/test_native_arm_corpus_census.py
+
+# Check that Windows x64 takes Nim from the reprobuild `nim` package: the
+# Windows import in repro.nim, the x86_64-windows `nim = "tarball"` override in
+# repro-tool-provisioning.toml, the ARM64 leg's `nim=path` flag and the bind
+# script's tarball pin. Needs python3 (3.11+, for tomllib) only.
+test-windows-nim-from-package:
+    python3 tests/test_windows_nim_from_package.py
