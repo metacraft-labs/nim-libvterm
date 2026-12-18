@@ -258,7 +258,9 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
         if(vt->parser.v.csi.argi >= CSI_ARGS_MAX - 1) {
           /* Ignore parameters beyond CSI_ARGS_MAX. Parking argi at the
              limit keeps the dispatch count capped and stops later digits
-             from overwriting args[CSI_ARGS_MAX - 1]. */
+             from overwriting args[CSI_ARGS_MAX - 1]. parseCsiArgs in
+             src/nim_libvterm/screen.nim applies the same cap, including
+             the ':' rule above. */
           vt->parser.v.csi.argi = CSI_ARGS_MAX;
           break;
         }

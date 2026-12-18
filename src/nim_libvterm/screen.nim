@@ -463,10 +463,25 @@ const csiArgMax = clong((1 shl 31) - 2)
   ## Largest value a CSI argument takes: libvterm's CSI_ARG_MISSING - 1.
   ## Longer digit runs saturate here, matching the vendored parser.c.
 
+const csiArgsMax = 16
+  ## libvterm's CSI_ARGS_MAX. parser.c stores at most this many parameters.
+  ## A ':' sub-parameter occupies a slot the same way ';' does.
+
 proc parseCsiArgs(bytes: openArray[byte]; start: int): tuple[args: seq[clong], next: int] =
-  ## Parse semicolon/colon-separated decimal args. Returns the parsed args
-  ## (with the CSI_ARG_FLAG_MORE bit set on every arg followed by a colon)
-  ## and the index of the byte after the last digit/separator.
+  ## Parse semicolon/colon-separated decimal args, capped at `csiArgsMax`
+  ## the way parser.c's CSI_ARGS state counts them. Returns the parsed
+  ## args (with the CSI_ARG_FLAG_MORE bit set on every arg followed by a
+  ## colon that still fitted in the cap) and the index of the byte after
+  ## the last digit/separator.
+  ##
+  ## `result.args.len` is parser.c's `argi`: the index of the slot now
+  ## being closed. Once that index is `csiArgsMax - 1`, the slot is the
+  ## last one stored. The separator is not allowed to open another, and
+  ## a ':' does not set MORE on the last slot -- parser.c breaks before
+  ## `CSI_ARG_FLAG_MORE` when `argi >= CSI_ARGS_MAX - 1`, because a
+  ## consumer that followed MORE would read one past `args[15]`. Digits
+  ## after that belong to a parameter this parser does not store, so
+  ## they are not folded into the last slot either.
   ##
   ## Each value saturates at `csiArgMax`, as libvterm's parser does. A
   ## run of 19 or more digits would otherwise raise OverflowDefect, and a
@@ -476,16 +491,30 @@ proc parseCsiArgs(bytes: openArray[byte]; start: int): tuple[args: seq[clong], n
   var i = start
   var cur: clong = 0
   var sawDigit = false
+  var ignoring = false
   while i < bytes.len:
     let b = bytes[i]
     if b >= 0x30 and b <= 0x39:
-      let digit = clong(int(b) - 0x30)
-      cur =
-        if cur > (csiArgMax - digit) div 10: csiArgMax
-        else: cur * 10 + digit
-      sawDigit = true
+      if not ignoring:
+        let digit = clong(int(b) - 0x30)
+        cur =
+          if cur > (csiArgMax - digit) div 10: csiArgMax
+          else: cur * 10 + digit
+        sawDigit = true
       inc i
     elif b == 0x3B or b == 0x3A:  # ';' or ':'
+      if ignoring:
+        inc i
+        continue
+      if result.args.len >= csiArgsMax - 1:
+        # Closing the last stored slot. Emit it without MORE and ignore
+        # every parameter the separator would have started.
+        result.args.add(if sawDigit: cur else: clong(0))
+        cur = 0
+        sawDigit = false
+        ignoring = true
+        inc i
+        continue
       # An empty slot (no digits before the separator) still
       # belongs to the run when the separator is `:` -- e.g. the
       # `::` in `CSI 58:2::R:G:B` is the (empty) colorspace token of
@@ -503,7 +532,7 @@ proc parseCsiArgs(bytes: openArray[byte]; start: int): tuple[args: seq[clong], n
       inc i
     else:
       break
-  if sawDigit or result.args.len > 0:
+  if not ignoring and (sawDigit or result.args.len > 0):
     result.args.add cur
   result.next = i
 
