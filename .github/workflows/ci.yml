@@ -197,6 +197,11 @@ jobs:
         shell: bash
         run: python3 tests/test_native_arm_job_env.py
 
+      - name: Verify every step reference names an earlier step of its job
+        if: matrix.os == 'linux'
+        shell: bash
+        run: python3 tests/test_workflow_step_refs.py
+
       - name: Provision the owning native Windows x64 SDK
         if: runner.os == 'Windows' && matrix.arch == 'x64'
         shell: pwsh

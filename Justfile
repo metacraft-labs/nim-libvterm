@@ -258,3 +258,10 @@ test-native-arm-runquota-policy:
 # metacraft-github-actions Git checkout.
 test-native-arm-job-env:
     python3 tests/test_native_arm_job_env.py --actions ../metacraft-github-actions
+
+# Check that every `steps.<id>` reference in the workflows names the id of an
+# earlier step of the same job: GitHub reads an unknown id as ''. The two
+# workflows name their setup-dev-env step differently (dev-env, source_setup),
+# so a step copied between them must change its references. Needs python3 only.
+test-workflow-step-refs:
+    python3 tests/test_workflow_step_refs.py

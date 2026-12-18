@@ -211,6 +211,11 @@ jobs:
         shell: bash
         run: python3 tests/test_native_arm_job_env.py
 
+      - name: Verify every step reference names an earlier step of its job
+        if: matrix.os == 'linux'
+        shell: bash
+        run: python3 tests/test_workflow_step_refs.py
+
       - name: Provision the owning native Windows x64 SDK
         if: runner.os == 'Windows' && matrix.arch == 'x64'
         shell: pwsh
@@ -289,8 +294,8 @@ jobs:
         shell: pwsh
         working-directory: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'native-owning-source' || '.' }}
         env:
-          REPRO_COMMIT: ${{ steps.dev-env.outputs.repro-commit }}
-          REPRO_ORIGIN: ${{ steps.dev-env.outputs.repro-origin }}
+          REPRO_COMMIT: ${{ steps.source_setup.outputs.repro-commit }}
+          REPRO_ORIGIN: ${{ steps.source_setup.outputs.repro-origin }}
         run: ./.github/scripts/bind-selected-native-nim.ps1
 
       # `just build` / `just test` are `repro build` / `repro test`, the two
