@@ -265,3 +265,9 @@ test-native-arm-job-env:
 # so a step copied between them must change its references. Needs python3 only.
 test-workflow-step-refs:
     python3 tests/test_workflow_step_refs.py
+
+# Check that the Windows ARM64 corpus census (ci/windows-native-arm-sdk.ps1)
+# expects every module repro.nim declares in every mode, and still requires the
+# original thirty-nine. Needs python3 only.
+test-native-arm-corpus-census:
+    python3 tests/test_native_arm_corpus_census.py

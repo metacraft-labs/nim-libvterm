@@ -479,13 +479,27 @@ try {
   if($selectedJust.sha256 -ne $profile.justSHA256){throw 'Native Just image changed'}
   $buildEdges=@($graph.actions|Where-Object {$_.id.StartsWith('nim_libvterm.test_build.')})
   $executeEdges=@($graph.actions|Where-Object {$_.id.StartsWith('nim_libvterm.test_execute.')})
-  if($buildEdges.Count -ne 39 -or $executeEdges.Count -ne 39){throw 'Original complete native corpus graph membership changed'}
+  # Corpus census. The expected corpus is what repro.nim declares: every
+  # LibvtermTestSpec module in every LibvtermTestProfile mode, each owning one
+  # build and one execute edge `nim_libvterm.test_<build|execute>.<stem><suffix>`
+  # (repro.nim emitTestPair). The original thirty-nine modules must stay
+  # declared, and in the unsuffixed release mode under their original ids; any
+  # module may be added. The graph must hold exactly the declared pairs: a
+  # missing, extra or duplicated edge is refused.
+  # tests/test_native_arm_corpus_census.py checks this block against repro.nim.
+  $reproText=[IO.File]::ReadAllText((Join-Path $SourceRoot 'repro.nim'))
+  $expectedStems=@([regex]::Matches($reproText,'LibvtermTestSpec\(source: "tests/([^"/]+)\.nim"')|ForEach-Object {$_.Groups[1].Value})
+  $expectedSuffixes=@([regex]::Matches($reproText,'LibvtermTestProfile\(define: "[^"]+", suffix: "([^"]*)"\)')|ForEach-Object {$_.Groups[1].Value})
+  $originalStems=@('test_libvterm_basic_hello','test_libvterm_csi_cursor_move','test_libvterm_sgr_color_full_palette','test_libvterm_resize_round_trip','test_libvterm_alternate_screen','test_osc7_cwd','test_osc8_hyperlink','test_osc9_notification','test_dec_2026_synchronized_output','test_csi_t_window_ops','test_kitty_keyboard','test_modify_other_keys','test_mouse_protocol','test_state_mirror_pull_after_push','test_image_registry','test_decode_kitty_rgba','test_decode_sixel','test_decode_sixel_hls','test_decode_iterm2','test_decode_png_rgba','test_decode_png_rgb','test_decode_png_invalid','test_decode_jpeg_rgba','test_decode_gif_rgba','test_dcs_sixel_ingest','test_apc_kitty_ingest','test_apc_kitty_png_defer','test_kitty_png_ingest','test_iterm2_png_decode','test_iterm2_jpeg_decode','test_iterm2_gif_decode','test_sgr_extended_underline','test_sgr_underline_color','test_api_invariants','test_no_leaks','test_gc_traced_inner_block','test_nimcache_is_worktree_local','test_utf8_split_across_feeds','test_wide_glyph_continuation_cell')
+  $expectedIds=@(foreach($suffix in $expectedSuffixes){foreach($stem in $expectedStems){$stem+$suffix}})
+  if($originalStems.Count -ne 39 -or [Collections.Generic.HashSet[string]]::new([string[]]$originalStems,[StringComparer]::Ordinal).Count -ne 39){throw 'Original compile collection membership changed'}
+  if($expectedSuffixes -cnotcontains '' -or $expectedIds.Count -ne $expectedStems.Count*$expectedSuffixes.Count -or [Collections.Generic.HashSet[string]]::new([string[]]$expectedIds,[StringComparer]::Ordinal).Count -ne $expectedIds.Count){throw 'Original compile collection membership changed'}
+  foreach($stem in $originalStems){if($expectedStems -cnotcontains $stem){throw 'Original compile collection membership changed'}}
+  if($buildEdges.Count -ne $expectedIds.Count -or $executeEdges.Count -ne $expectedIds.Count){throw 'Original complete native corpus graph membership changed'}
   foreach($edge in $buildEdges){
     if(@($edge.toolIdentityRefs|Where-Object {$_ -eq 'nim'}).Count -ne 1 -or @($edge.toolIdentityRefs|Where-Object {$_ -eq 'clang'}).Count -ne 1){throw 'Native compile edge omits selected tool identity'}
   }
-  $expectedStems=@([regex]::Matches([IO.File]::ReadAllText((Join-Path $SourceRoot 'repro.nim')),'LibvtermTestSpec\(source: "tests/([^"/]+)\.nim"')|ForEach-Object {$_.Groups[1].Value})
-  if($expectedStems.Count -ne 39){throw 'Original compile collection membership changed'}
-  foreach($stem in $expectedStems){if(@($buildEdges|Where-Object {$_.id -eq ('nim_libvterm.test_build.'+$stem)}).Count -ne 1 -or @($executeEdges|Where-Object {$_.id -eq ('nim_libvterm.test_execute.'+$stem)}).Count -ne 1){throw 'Original native action pair missing'}}
+  foreach($id in $expectedIds){if(@($buildEdges|Where-Object {$_.id -ceq ('nim_libvterm.test_build.'+$id)}).Count -ne 1 -or @($executeEdges|Where-Object {$_.id -ceq ('nim_libvterm.test_execute.'+$id)}).Count -ne 1){throw 'Original native action pair missing'}}
   foreach($edge in @($buildEdges)+@($executeEdges)){
     $pathRows=@($edge.env|Where-Object {$_.StartsWith('PATH=')})
     if($pathRows.Count -ne 1){throw 'Native edge has ambiguous PATH'}
