@@ -204,7 +204,13 @@ jobs:
           git init -q "$engine"
           git -C "$engine" fetch -q --depth 1 https://github.com/metacraft-labs/reprobuild.git "${REPRO_COMMIT}"
           git -C "$engine" checkout -q --detach "${REPRO_COMMIT}"
-          runquota_rev="$(git -C "$engine" show "${REPRO_COMMIT}:flake.lock" | python3 -c 'import json,sys; x=json.load(sys.stdin); print(x["nodes"][x["nodes"][x["root"]]["inputs"]["runquota-src"]]["locked"]["rev"])')"
+          # python3 comes from the dev shell: the persistent NixOS runners carry
+          # none outside it. The shell hook prints a banner on stdout, so the
+          # revision goes through a file instead of command substitution.
+          rev_file="${RUNNER_TEMP}/runquota-locked-rev"
+          git -C "$engine" show "${REPRO_COMMIT}:flake.lock" | nix develop . --no-update-lock-file --command python3 -c 'import json,sys; x=json.load(sys.stdin); open(sys.argv[1], "w").write(x["nodes"][x["nodes"][x["root"]]["inputs"]["runquota-src"]]["locked"]["rev"])' "$rev_file"
+          runquota_rev="$(cat "$rev_file")"
+          [[ "$runquota_rev" =~ ^[0-9a-f]{40}$ ]]
           runquota="${RUNNER_TEMP}/runquota-source"
           git init -q "$runquota"
           git -C "$runquota" fetch -q --depth 1 https://github.com/metacraft-labs/runquota.git "$runquota_rev"
@@ -228,20 +234,22 @@ jobs:
           RUNQUOTA_SOURCE: ${{ steps.engine_sources.outputs.runquota }}
         run: nix develop . --no-update-lock-file --command python3 tests/test_native_arm_runquota_policy.py --reprobuild "$ENGINE_SOURCE" --runquota "$RUNQUOTA_SOURCE" --revision "$REPRO_COMMIT"
 
+      # The next three run in the dev shell, like the other Linux test steps:
+      # the persistent NixOS runners have no python3 outside it.
       - name: Verify the native ARM64 leg asks setup-dev-env for a clean job environment
         if: matrix.os == 'linux'
         shell: bash
-        run: python3 tests/test_native_arm_job_env.py
+        run: nix develop . --no-update-lock-file --command python3 tests/test_native_arm_job_env.py
 
       - name: Verify every step reference names an earlier step of its job
         if: matrix.os == 'linux'
         shell: bash
-        run: python3 tests/test_workflow_step_refs.py
+        run: nix develop . --no-update-lock-file --command python3 tests/test_workflow_step_refs.py
 
       - name: Verify the native ARM64 corpus census expects the declared corpus
         if: matrix.os == 'linux'
         shell: bash
-        run: python3 tests/test_native_arm_corpus_census.py
+        run: nix develop . --no-update-lock-file --command python3 tests/test_native_arm_corpus_census.py
 
       - name: Verify Windows x64 takes Nim from the reprobuild nim package
         # In the dev shell: the test runs the bind script's profile check under
