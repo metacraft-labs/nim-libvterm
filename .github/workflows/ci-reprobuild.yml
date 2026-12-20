@@ -43,6 +43,19 @@ jobs:
             arch: arm64
             runner: [self-hosted, windows, arm64]
     runs-on: ${{ matrix.runner }}
+    # setup-dev-env selects Nix tool provisioning on NixOS runners unless the
+    # caller has already set REPRO_TOOL_PROVISIONING. This project declares
+    # `path` (defaultToolProvisioning) and CI builds and tests with it: the
+    # Linux build/test steps below pass --tool-provisioning=path. The setup
+    # witness `repro exec` has no such flag and reads only this variable, and
+    # under `nix` it refuses to choose between two Nix contributors of bash:
+    # the canonical package and this repository's own zlib SDK contribution.
+    # The `runner` context is not available in job-level `env:`, so the matrix
+    # selects Linux. Elsewhere the value is empty, which counts as unset, so
+    # macOS keeps the project's default and Windows x64 keeps the `nim`
+    # tarball override in repro-tool-provisioning.toml.
+    env:
+      REPRO_TOOL_PROVISIONING: ${{ matrix.os == 'linux' && 'path' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -168,7 +181,10 @@ jobs:
         # The lock reader and the native ARM64 derivation read the engine's own
         # source revision and the runquota revision its flake.lock pins. A
         # source build left both checkouts (.reprobuild-src, runquota); a
-        # binary-cache install did not, so fetch those two commits.
+        # binary-cache or pin-release install did not, so fetch those two
+        # commits and check each out detached: the derivation checks that each
+        # source's HEAD is the pinned commit, and a fetch alone leaves HEAD
+        # unborn.
         id: engine_sources
         if: matrix.os == 'linux'
         shell: bash
@@ -187,10 +203,12 @@ jobs:
           engine="${RUNNER_TEMP}/reprobuild-engine-source"
           git init -q "$engine"
           git -C "$engine" fetch -q --depth 1 https://github.com/metacraft-labs/reprobuild.git "${REPRO_COMMIT}"
+          git -C "$engine" checkout -q --detach "${REPRO_COMMIT}"
           runquota_rev="$(git -C "$engine" show "${REPRO_COMMIT}:flake.lock" | python3 -c 'import json,sys; x=json.load(sys.stdin); print(x["nodes"][x["nodes"][x["root"]]["inputs"]["runquota-src"]]["locked"]["rev"])')"
           runquota="${RUNNER_TEMP}/runquota-source"
           git init -q "$runquota"
           git -C "$runquota" fetch -q --depth 1 https://github.com/metacraft-labs/runquota.git "$runquota_rev"
+          git -C "$runquota" checkout -q --detach "$runquota_rev"
           printf 'reprobuild=%s\nrunquota=%s\n' "$engine" "$runquota" >> "$GITHUB_OUTPUT"
 
       - name: Verify CI engine reads the committed lock
@@ -226,9 +244,11 @@ jobs:
         run: python3 tests/test_native_arm_corpus_census.py
 
       - name: Verify Windows x64 takes Nim from the reprobuild nim package
+        # In the dev shell: the test runs the bind script's profile check under
+        # pwsh, which the runner image does not carry.
         if: matrix.os == 'linux'
         shell: bash
-        run: python3 tests/test_windows_nim_from_package.py
+        run: nix develop . --no-update-lock-file --command python3 tests/test_windows_nim_from_package.py
 
       - name: Provision the owning native Windows x64 SDK
         if: runner.os == 'Windows' && matrix.arch == 'x64'

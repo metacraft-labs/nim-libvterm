@@ -22,17 +22,26 @@ goes back to PATH or fails with an override refusal:
   inspection in ci/windows-native-arm-sdk.ps1.
 
 It also checks that .github/scripts/bind-selected-native-nim.ps1 binds to
-the tarball arm and no longer keeps the per-pin table of reviewed PATH Nims.
+the tarball arm and no longer keeps the per-pin table of reviewed PATH Nims,
+and runs that script's `Assert-SelectedNimProfile` under pwsh (see
+check_bind_selected_url): the profile's `tarballSelectedUrl` is how the host
+obtained the archive, so the pinned URL, `cache` and `existing` are accepted
+and anything else is refused, while a foreign `tarballUrl` is still refused.
 
 It first checks itself against CONTROL_REPRO (the arm64-only import that
 preceded this change) and CONTROL_TOML (the file without its override), and
-both must be rejected. Text checks plus the standard library's tomllib
-(Python 3.11+), so the bare python3 of the Linux leg runs it; no network.
+both must be rejected. Text checks, the standard library's tomllib (Python
+3.11+) and pwsh, which the dev shell provides (flake.nix); run it there. No
+network.
 """
 import argparse
+import json
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,11 +153,116 @@ def check_arm_and_bind(root):
     return failures
 
 
+# Loads only the constants ($Nim*) and functions of the bind script through
+# the PowerShell AST, so its top-level binding code (git, inspections,
+# downloads, $GITHUB_PATH) never runs, then calls Assert-SelectedNimProfile
+# with a profile that satisfies every check except the field a case varies.
+# The store root is a scratch directory; no file under it needs to exist,
+# because the function only compares paths. Mocks nothing: it runs the
+# script's own function on the script's own pinned values.
+BIND_PROBE = r'''
+param([string]$Script, [string]$Store, [string]$Out)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$null, [ref]$null)
+foreach ($statement in $ast.EndBlock.Statements) {
+  $constant = $statement -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+    $statement.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+    $statement.Left.VariablePath.UserPath -like 'Nim*'
+  if ($constant -or $statement -is [System.Management.Automation.Language.FunctionDefinitionAst]) {
+    . ([scriptblock]::Create($statement.Extent.Text))
+  }
+}
+$env:REPRO_STORE_ROOT = $Store
+$prefix = [System.IO.Path]::GetFullPath((Join-Path $Store "tool-store/prefixes/nim/$NimVersion-0123456789abcdef"))
+function New-Profile([hashtable]$Change) {
+  $fields = [ordered]@{
+    packageSelector = 'nim'; executableName = 'nim'; packageId = "nim@$NimVersion"
+    installMethod = 'tarball'; archiveType = 'zip'; stripComponents = 1
+    tarballSha256 = $NimArchiveSha256; tarballUrl = $NimArchiveUrl; tarballSelectedUrl = $NimArchiveUrl
+    lockIdentity = "tarball:nim@${NimVersion}:sha256:$NimArchiveSha256"
+    declaredExecutablePath = 'bin/nim.exe'; resolvedExecutableDigest = $NimExecutableDigest
+    selectedStorePath = $prefix; realizationBoundary = $prefix; realizedStorePaths = @($prefix)
+    resolvedExecutablePath = (Join-Path $prefix 'bin\nim.exe')
+  }
+  foreach ($key in $Change.Keys) { $fields[$key] = $Change[$key] }
+  return [pscustomobject]$fields
+}
+$cases = [ordered]@{
+  pinned = @{ tarballSelectedUrl = $NimArchiveUrl }
+  cache = @{ tarballSelectedUrl = 'cache' }
+  existing = @{ tarballSelectedUrl = 'existing' }
+  foreignSelectedUrl = @{ tarballSelectedUrl = 'https://example.invalid/nim-windows-x64.zip' }
+  emptySelectedUrl = @{ tarballSelectedUrl = '' }
+  caseFoldedSelectedUrl = @{ tarballSelectedUrl = 'Cache' }
+  otherLiteralSelectedUrl = @{ tarballSelectedUrl = 'mirror' }
+  foreignTarballUrl = @{ tarballUrl = 'https://example.invalid/nim-windows-x64.zip' }
+}
+$results = [ordered]@{}
+foreach ($name in $cases.Keys) {
+  try {
+    $placement = Assert-SelectedNimProfile (New-Profile $cases[$name]) $Store
+    $results[$name] = [ordered]@{ accepted = $true; prefix = $placement[0]; boundary = $placement[1] }
+  } catch {
+    $results[$name] = [ordered]@{ accepted = $false; failure = $_.Exception.Message }
+  }
+}
+$results | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $Out
+'''
+ACCEPTED_SELECTED_URLS = ('pinned', 'cache', 'existing')
+# case -> the field its refusal must name
+# `Cache` and `mirror` pin the accepted set exactly: the comparison is
+# case-sensitive, and no literal beyond `cache` and `existing` is accepted.
+REFUSED = {'foreignSelectedUrl': 'tarballSelectedUrl', 'emptySelectedUrl': 'tarballSelectedUrl',
+           'caseFoldedSelectedUrl': 'tarballSelectedUrl', 'otherLiteralSelectedUrl': 'tarballSelectedUrl',
+           'foreignTarballUrl': 'tarballUrl'}
+
+
+def check_bind_selected_url(bind):
+    """Run Assert-SelectedNimProfile from `bind` against each case."""
+    pwsh = shutil.which('pwsh')
+    if pwsh is None:
+        return ['pwsh is not on PATH: run this test in the dev shell '
+                '(nix develop . --no-update-lock-file --command ...)']
+    with tempfile.TemporaryDirectory(prefix='nim-libvterm-bind-nim-') as scratch:
+        work = Path(scratch)
+        probe = work / 'probe.ps1'
+        probe.write_text(BIND_PROBE, encoding='utf-8')
+        out = work / 'result.json'
+        store = work / 'store'
+        run = subprocess.run([pwsh, '-NoProfile', '-NonInteractive', '-File', str(probe),
+                              '-Script', str(bind), '-Store', str(store), '-Out', str(out)],
+                             capture_output=True, text=True)
+        if run.returncode != 0 or not out.is_file():
+            return [f'bind-selected-native-nim.ps1 probe failed (exit {run.returncode}): '
+                    f'{run.stderr.strip() or run.stdout.strip()}']
+        results = json.loads(out.read_text(encoding='utf-8-sig'))
+    failures = []
+    expected_prefix = str(store / 'tool-store' / 'prefixes' / 'nim' / '2.2.10-0123456789abcdef')
+    for name in ACCEPTED_SELECTED_URLS:
+        result = results.get(name, {})
+        if not result.get('accepted'):
+            failures.append(f'bind-selected-native-nim.ps1 refuses tarballSelectedUrl case {name!r}: '
+                            f'{result.get("failure")!r}')
+        elif result.get('prefix') != expected_prefix or result.get('boundary') != str(store):
+            failures.append(f'bind-selected-native-nim.ps1 case {name!r} placed the prefix at '
+                            f'{result.get("prefix")!r} under {result.get("boundary")!r}')
+    for name, field in REFUSED.items():
+        result = results.get(name, {})
+        failure = result.get('failure') or ''
+        if result.get('accepted') or not re.search(rf'^{field}: actual=', failure, re.M):
+            failures.append(f'bind-selected-native-nim.ps1 case {name!r} was not refused naming '
+                            f'{field}: {result!r}')
+    return failures
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--repro', type=Path, help='repro.nim to check (default: <root>/repro.nim)')
     parser.add_argument('--toml', type=Path, help='override file to check (default: <root>/repro-tool-provisioning.toml)')
+    parser.add_argument('--bind', type=Path,
+                        help='bind script to run (default: <root>/.github/scripts/bind-selected-native-nim.ps1)')
     args = parser.parse_args()
 
     if not check_repro(CONTROL_REPRO) or not check_toml(CONTROL_TOML, 'control'):
@@ -163,13 +277,16 @@ def main():
     else:
         failures.append(f'{toml} does not exist: Windows x64 Nim would come from PATH')
     failures += check_arm_and_bind(args.root)
+    failures += check_bind_selected_url(
+        args.bind or args.root / '.github' / 'scripts' / 'bind-selected-native-nim.ps1')
     for failure in failures:
         print('FAIL', failure)
     if failures:
         return 1
     print('windows nim from package: repro.nim imports nim on Windows, '
           'x86_64-windows nim = tarball, ARM64 keeps nim=path (2 workflows + SDK graph), '
-          'bind script pins the tarball; controls rejected')
+          'bind script pins the tarball and accepts the pinned URL, cache and existing '
+          'as tarballSelectedUrl (foreign and empty refused); controls rejected')
     return 0
 
 

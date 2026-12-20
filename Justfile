@@ -275,6 +275,8 @@ test-native-arm-corpus-census:
 # Check that Windows x64 takes Nim from the reprobuild `nim` package: the
 # Windows import in repro.nim, the x86_64-windows `nim = "tarball"` override in
 # repro-tool-provisioning.toml, the ARM64 leg's `nim=path` flag and the bind
-# script's tarball pin. Needs python3 (3.11+, for tomllib) only.
+# script's tarball pin, and runs the bind script's profile check under pwsh
+# (the pinned URL, `cache` and `existing` are accepted as tarballSelectedUrl).
+# Needs python3 (3.11+, for tomllib) and pwsh; run in the dev shell.
 test-windows-nim-from-package:
     python3 tests/test_windows_nim_from_package.py

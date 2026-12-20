@@ -77,12 +77,30 @@ function Assert-SelectedNimProfile($NimProfile, [string]$SourceRoot) {
     ,@('stripComponents', $NimProfile.stripComponents, 1)
     ,@('tarballSha256', $NimProfile.tarballSha256, $NimArchiveSha256)
     ,@('tarballUrl', $NimProfile.tarballUrl, $NimArchiveUrl)
-    ,@('tarballSelectedUrl', $NimProfile.tarballSelectedUrl, $NimArchiveUrl)
     ,@('lockIdentity', $NimProfile.lockIdentity, "tarball:nim@${NimVersion}:sha256:$NimArchiveSha256")
     ,@('declaredExecutablePath', $NimProfile.declaredExecutablePath, 'bin/nim.exe')
     ,@('resolvedExecutableDigest', $NimProfile.resolvedExecutableDigest, $NimExecutableDigest)
   )
   $mismatches = @($checks | Where-Object { $_[1] -cne $_[2] } | ForEach-Object { "$($_[0]): actual=<$($_[1])> expected=<$($_[2])>" })
+  # `tarballSelectedUrl` is not identity: it records how THIS host obtained
+  # the archive. The engine sets it to the URL it downloaded from, to `cache`
+  # when the archive was already in `<store>\downloads` and re-hashed to the
+  # pin (`verifiedDownload` in reprobuild
+  # libs/repro_tool_profiles/src/repro_tool_profiles.nim), or to `existing`
+  # for a reused prefix with no recorded URL (`selectedUrlFromReceipt`,
+  # same file). reprobuild's own receipt digest leaves it out for that reason
+  # (`TarballProvisionReceiptHostFields` in
+  # libs/repro_local_store/src/repro_local_store/portable_fingerprint.nim).
+  # On a warm persistent runner `cache` and `existing` are the normal values.
+  # The archive's identity is bound above (tarballUrl, tarballSha256,
+  # lockIdentity, resolvedExecutableDigest) and below (the sealed
+  # .repro-cache-identity.json and the member-by-member comparison with a
+  # fresh, hash-checked download of the pinned zip). The pinned arm declares
+  # no mirror, so any other value, including an empty one, is refused.
+  $acceptedSelectedUrls = @($NimArchiveUrl, 'cache', 'existing')
+  if ($acceptedSelectedUrls -cnotcontains [string]$NimProfile.tarballSelectedUrl -or [string]::IsNullOrEmpty($NimProfile.tarballSelectedUrl)) {
+    $mismatches += "tarballSelectedUrl: actual=<$($NimProfile.tarballSelectedUrl)> expected one of <$($acceptedSelectedUrls -join '> <')>"
+  }
   if ($mismatches.Count -ne 0) {
     throw ('Selected Nim acquisition identity differs from the pinned Windows x64 tarball arm.' + [Environment]::NewLine + ($mismatches -join [Environment]::NewLine))
   }
