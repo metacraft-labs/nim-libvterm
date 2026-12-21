@@ -126,22 +126,39 @@ jobs:
           # The native Windows ARM64 steps below refuse inherited Git runtime
           # configuration and an inherited RunQuota or toolchain, so on that leg
           # setup-dev-env installs no job-scoped Git credential and keeps the
-          # x64 source build's environment out of later steps. That leg also
-          # asks for a source build of the pinned engine, because
-          # ci/native-arm-runquota.ps1 drives repro from the engine source
-          # checkout with runquota beside it, which the pin's prerelease
-          # bundle does not provide. setup-dev-env honours this from
-          # metacraft-github-actions#148, which the pinned revision carries.
+          # x64 source build's environment out of later steps. Every leg
+          # builds the engine from its pinned commit, as dev did. The ARM64
+          # leg depends on it: ci/native-arm-runquota.ps1 drives repro from
+          # the engine source checkout with runquota beside it. On Windows and
+          # macOS the request always means a source build; on Linux
+          # setup-dev-env may still substitute that commit's own Nix package
+          # from a binary cache (install source `cache`). setup-dev-env
+          # honours the request from metacraft-github-actions#148, which the
+          # pinned revision carries.
           # tests/test_native_arm_job_env.py checks all three.
           git-access: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'none' || 'read' }}
           export-build-env: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'false' || 'true' }}
-          repro-from-source: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'true' || 'false' }}
+          repro-from-source: "true"
+
+      - name: Assert the engine was built from its pinned commit (Windows)
+        # Every leg asks setup-dev-env to build the engine from its pinned
+        # commit (repro-from-source), and on Windows nothing else satisfies
+        # that request, so any install route but `source` is refused.
+        # tests/test_native_arm_job_env.py checks this step.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          REPRO_INSTALL_SOURCE: ${{ steps.dev-env.outputs.repro-install-source }}
+        run: |
+          if ($env:REPRO_INSTALL_SOURCE -cne 'source') { throw "setup-dev-env installed the engine by '$env:REPRO_INSTALL_SOURCE', expected a source build of the pinned commit" }
+          Write-Host "repro install source: $env:REPRO_INSTALL_SOURCE"
 
       - name: Assert measured Unix Repro artifacts
         # setup-dev-env reports the engine it installed. It is the pin, not an
         # override, and a source build is a clean checkout of that commit whose
-        # binary and staged Nix helper are the ones on PATH. A Linux
-        # binary-cache hit installs the pinned commit's Nix package instead.
+        # binary and staged Nix helper are the ones on PATH. Every leg asks
+        # for a source build; a Linux binary-cache hit still installs the
+        # pinned commit's own Nix package instead.
         if: runner.os != 'Windows'
         env:
           REPRO_COMMIT: ${{ steps.dev-env.outputs.repro-commit }}
@@ -152,6 +169,15 @@ jobs:
           echo "repro ${REPRO_COMMIT} (origin ${REPRO_ORIGIN}, ${REPRO_INSTALL_SOURCE})"
           [[ "${REPRO_COMMIT}" =~ ^[0-9a-f]{40}$ ]]
           test "${REPRO_ORIGIN}" = pin
+          # The engine is built from its pinned commit (repro-from-source):
+          # macOS only by a source build, Linux by a source build or as that
+          # commit's own Nix package from a binary cache. Any other route
+          # (pin-release, empty, unknown) is refused.
+          # tests/test_native_arm_job_env.py checks these lines.
+          case "${RUNNER_OS}:${REPRO_INSTALL_SOURCE}" in
+            macOS:source|Linux:source|Linux:cache) ;;
+            *) echo "::error::setup-dev-env installed the engine by '${REPRO_INSTALL_SOURCE}' on ${RUNNER_OS}; expected a source build of the pinned commit, or on Linux that commit's own Nix package" >&2; exit 1 ;;
+          esac
           if [ "${REPRO_INSTALL_SOURCE}" = source ]; then
             test "$(git -C .reprobuild-src rev-parse HEAD)" = "${REPRO_COMMIT}"
             test -z "$(git -C .reprobuild-src status --porcelain)"
@@ -165,12 +191,12 @@ jobs:
 
       - name: Provide the engine and runquota sources
         # The lock reader and the native ARM64 derivation read the engine's own
-        # source revision and the runquota revision its flake.lock pins. A
-        # source build left both checkouts (.reprobuild-src, runquota); a
-        # binary-cache or pin-release install did not, so fetch those two
-        # commits and check each out detached: the derivation checks that each
-        # source's HEAD is the pinned commit, and a fetch alone leaves HEAD
-        # unborn.
+        # source revision and the runquota revision its flake.lock pins. The
+        # source build every leg asks for leaves both checkouts
+        # (.reprobuild-src, runquota), and those are used. A Linux binary-cache
+        # install leaves neither, so that route fetches those two commits and
+        # checks each out detached: the derivation checks that each source's
+        # HEAD is the pinned commit, and a fetch alone leaves HEAD unborn.
         id: engine_sources
         if: matrix.os == 'linux'
         shell: bash
