@@ -84,6 +84,18 @@
 ## ``PATH``, so the weak-local PATH resolver is the right default.
 ## Without it ``repro build`` refuses to run with "typed tool
 ## provisioning is required for uses declarations".
+##
+## Windows x64 is the exception for Nim: it takes Nim from the canonical
+## ``nim`` package (imported below on Windows), not from ``PATH``. The
+## committed ``repro-tool-provisioning.toml`` overrides ``nim`` to
+## ``tarball`` on ``x86_64-windows`` (reprobuild-pm
+## ``spec/Per-Tool-Provisioning-Overrides.md`` §4.1), so the engine realizes
+## that package's pinned Windows x64 archive whatever ``nim.exe`` the host
+## has, and every other tool stays on ``path``. The override is kept out of
+## this recipe because a recipe never carries one. The platform key is the
+## ENGINE's host: the Windows ARM64 leg runs an x64 engine under emulation,
+## which reads ``x86_64-windows`` too, so that leg passes
+## ``--tool-provisioning-for=nim=path`` and keeps its native SDK Nim.
 
 import repro_project_dsl
 import std/[os, json]
@@ -99,8 +111,12 @@ when defined(linux) or defined(macosx):
   import repro_dsl_stdlib/packages/bash as canonicalBash
   import libvterm_sdk_contribution
 
-when defined(windows) and defined(arm64):
+when defined(windows):
+  # Canonical nim on every Windows cpu. On x86_64 its `tarball` arm is what
+  # the per-tool override in repro-tool-provisioning.toml realizes; without
+  # the import `uses: "nim"` carries no arm and the override is refused.
   import repro_dsl_stdlib/packages/nim as nativeCanonicalNim
+when defined(windows) and defined(arm64):
   import repro_dsl_stdlib/packages/clang as nativeCanonicalBackend
 
 # ``ct_test_nim_unittest`` supplies the ``buildNimUnittest.build(...)``

@@ -43,6 +43,19 @@ jobs:
             arch: arm64
             runner: [self-hosted, windows, arm64]
     runs-on: ${{ matrix.runner }}
+    # setup-dev-env selects Nix tool provisioning on NixOS runners unless the
+    # caller has already set REPRO_TOOL_PROVISIONING. This project declares
+    # `path` (defaultToolProvisioning) and CI builds and tests with it: the
+    # Linux build/test steps below pass --tool-provisioning=path. The setup
+    # witness `repro exec` has no such flag and reads only this variable, and
+    # under `nix` it refuses to choose between two Nix contributors of bash:
+    # the canonical package and this repository's own zlib SDK contribution.
+    # The `runner` context is not available in job-level `env:`, so the matrix
+    # selects Linux. Elsewhere the value is empty, which counts as unset, so
+    # macOS keeps the project's default and Windows x64 keeps the `nim`
+    # tarball override in repro-tool-provisioning.toml.
+    env:
+      REPRO_TOOL_PROVISIONING: ${{ matrix.os == 'linux' && 'path' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -68,7 +81,7 @@ jobs:
 
       - name: Install Nix for the declared Unix shell
         if: runner.os != 'Windows'
-        uses: metacraft-labs/metacraft-github-actions/setup-nix@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-nix@24155c68b2084a6fc60767c203e3d1d8505198ca
         with:
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -88,7 +101,7 @@ jobs:
       - name: Setup dev env (reprobuild flavor)
         id: source_setup
         # Source mode supplies the verified CLI and staged Nix helper.
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@24155c68b2084a6fc60767c203e3d1d8505198ca
         env:
           WINDOWS_DIY_ARCH_OVERRIDE: ${{ runner.os == 'Windows' && runner.arch == 'ARM64' && 'x64' || '' }}
         with:
@@ -102,23 +115,30 @@ jobs:
           # either workflow. The native Windows ARM64 SDK step passes the
           # engine setup-dev-env reports as -EngineRevision;
           # tests/test_native_arm_runquota_policy.py checks that, and derives
-          # the runquota and nim-shm-lease revisions from it.
+          # the runquota and nim-shm-lease revisions from it. Windows x64 does
+          # not take Nim from this engine's environment or from PATH: the
+          # committed repro-tool-provisioning.toml overrides `nim` to the
+          # reprobuild `nim` package's pinned tarball arm on x86_64-windows,
+          # so the Nim follows that package declaration, not the engine pin.
           gh-token: ${{ steps.ci_token.outputs.token }}
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           app-private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           # The native Windows ARM64 steps below refuse inherited Git runtime
           # configuration and an inherited RunQuota or toolchain, so on that leg
           # setup-dev-env installs no job-scoped Git credential and keeps the
-          # x64 source build's environment out of later steps. That leg also
-          # asks for a source build of the pinned engine, because
-          # ci/native-arm-runquota.ps1 drives repro from the engine source
-          # checkout with runquota beside it, which the pin's prerelease
-          # bundle does not provide. setup-dev-env honours this once its
-          # `@dev` carries metacraft-github-actions#148.
+          # x64 source build's environment out of later steps. Every leg
+          # builds the engine from its pinned commit, as dev did. The ARM64
+          # leg depends on it: ci/native-arm-runquota.ps1 drives repro from
+          # the engine source checkout with runquota beside it. On Windows and
+          # macOS the request always means a source build; on Linux
+          # setup-dev-env may still substitute that commit's own Nix package
+          # from a binary cache (install source `cache`). setup-dev-env
+          # honours the request from metacraft-github-actions#148, which the
+          # pinned revision carries.
           # tests/test_native_arm_job_env.py checks all three.
           git-access: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'none' || 'read' }}
           export-build-env: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'false' || 'true' }}
-          repro-from-source: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'true' || 'false' }}
+          repro-from-source: "true"
 
       - name: Collect failed Linux ARM bootstrap resource scope
         if: failure() && matrix.os == 'linux' && matrix.arch == 'arm64' && steps.source_setup.outcome == 'failure'
@@ -134,11 +154,25 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
 
+      - name: Assert the engine was built from its pinned commit (Windows)
+        # Every leg asks setup-dev-env to build the engine from its pinned
+        # commit (repro-from-source), and on Windows nothing else satisfies
+        # that request, so any install route but `source` is refused.
+        # tests/test_native_arm_job_env.py checks this step.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          REPRO_INSTALL_SOURCE: ${{ steps.source_setup.outputs.repro-install-source }}
+        run: |
+          if ($env:REPRO_INSTALL_SOURCE -cne 'source') { throw "setup-dev-env installed the engine by '$env:REPRO_INSTALL_SOURCE', expected a source build of the pinned commit" }
+          Write-Host "repro install source: $env:REPRO_INSTALL_SOURCE"
+
       - name: Assert measured Unix Repro artifacts
         # setup-dev-env reports the engine it installed. It is the pin, not an
         # override, and a source build is a clean checkout of that commit whose
-        # binary and staged Nix helper are the ones on PATH. A Linux
-        # binary-cache hit installs the pinned commit's Nix package instead.
+        # binary and staged Nix helper are the ones on PATH. Every leg asks
+        # for a source build; a Linux binary-cache hit still installs the
+        # pinned commit's own Nix package instead.
         if: runner.os != 'Windows'
         env:
           REPRO_COMMIT: ${{ steps.source_setup.outputs.repro-commit }}
@@ -149,6 +183,15 @@ jobs:
           echo "repro ${REPRO_COMMIT} (origin ${REPRO_ORIGIN}, ${REPRO_INSTALL_SOURCE})"
           [[ "${REPRO_COMMIT}" =~ ^[0-9a-f]{40}$ ]]
           test "${REPRO_ORIGIN}" = pin
+          # The engine is built from its pinned commit (repro-from-source):
+          # macOS only by a source build, Linux by a source build or as that
+          # commit's own Nix package from a binary cache. Any other route
+          # (pin-release, empty, unknown) is refused.
+          # tests/test_native_arm_job_env.py checks these lines.
+          case "${RUNNER_OS}:${REPRO_INSTALL_SOURCE}" in
+            macOS:source|Linux:source|Linux:cache) ;;
+            *) echo "::error::setup-dev-env installed the engine by '${REPRO_INSTALL_SOURCE}' on ${RUNNER_OS}; expected a source build of the pinned commit, or on Linux that commit's own Nix package" >&2; exit 1 ;;
+          esac
           if [ "${REPRO_INSTALL_SOURCE}" = source ]; then
             test "$(git -C .reprobuild-src rev-parse HEAD)" = "${REPRO_COMMIT}"
             test -z "$(git -C .reprobuild-src status --porcelain)"
@@ -162,9 +205,12 @@ jobs:
 
       - name: Provide the engine and runquota sources
         # The lock reader and the native ARM64 derivation read the engine's own
-        # source revision and the runquota revision its flake.lock pins. A
-        # source build left both checkouts (.reprobuild-src, runquota); a
-        # binary-cache install did not, so fetch those two commits.
+        # source revision and the runquota revision its flake.lock pins. The
+        # source build every leg asks for leaves both checkouts
+        # (.reprobuild-src, runquota), and those are used. A Linux binary-cache
+        # install leaves neither, so that route fetches those two commits and
+        # checks each out detached: the derivation checks that each source's
+        # HEAD is the pinned commit, and a fetch alone leaves HEAD unborn.
         id: engine_sources
         if: matrix.os == 'linux'
         shell: bash
@@ -183,10 +229,18 @@ jobs:
           engine="${RUNNER_TEMP}/reprobuild-engine-source"
           git init -q "$engine"
           git -C "$engine" fetch -q --depth 1 https://github.com/metacraft-labs/reprobuild.git "${REPRO_COMMIT}"
-          runquota_rev="$(git -C "$engine" show "${REPRO_COMMIT}:flake.lock" | python3 -c 'import json,sys; x=json.load(sys.stdin); print(x["nodes"][x["nodes"][x["root"]]["inputs"]["runquota-src"]]["locked"]["rev"])')"
+          git -C "$engine" checkout -q --detach "${REPRO_COMMIT}"
+          # python3 comes from the dev shell: the persistent NixOS runners carry
+          # none outside it. The shell hook prints a banner on stdout, so the
+          # revision goes through a file instead of command substitution.
+          rev_file="${RUNNER_TEMP}/runquota-locked-rev"
+          git -C "$engine" show "${REPRO_COMMIT}:flake.lock" | nix develop . --no-update-lock-file --command python3 -c 'import json,sys; x=json.load(sys.stdin); open(sys.argv[1], "w").write(x["nodes"][x["nodes"][x["root"]]["inputs"]["runquota-src"]]["locked"]["rev"])' "$rev_file"
+          runquota_rev="$(cat "$rev_file")"
+          [[ "$runquota_rev" =~ ^[0-9a-f]{40}$ ]]
           runquota="${RUNNER_TEMP}/runquota-source"
           git init -q "$runquota"
           git -C "$runquota" fetch -q --depth 1 https://github.com/metacraft-labs/runquota.git "$runquota_rev"
+          git -C "$runquota" checkout -q --detach "$runquota_rev"
           printf 'reprobuild=%s\nrunquota=%s\n' "$engine" "$runquota" >> "$GITHUB_OUTPUT"
 
       - name: Verify CI engine reads the committed lock
@@ -206,10 +260,29 @@ jobs:
           RUNQUOTA_SOURCE: ${{ steps.engine_sources.outputs.runquota }}
         run: nix develop . --no-update-lock-file --command python3 tests/test_native_arm_runquota_policy.py --reprobuild "$ENGINE_SOURCE" --runquota "$RUNQUOTA_SOURCE" --revision "$REPRO_COMMIT"
 
+      # The next three run in the dev shell, like the other Linux test steps:
+      # the persistent NixOS runners have no python3 outside it.
       - name: Verify the native ARM64 leg asks setup-dev-env for a clean job environment
         if: matrix.os == 'linux'
         shell: bash
-        run: python3 tests/test_native_arm_job_env.py
+        run: nix develop . --no-update-lock-file --command python3 tests/test_native_arm_job_env.py
+
+      - name: Verify every step reference names an earlier step of its job
+        if: matrix.os == 'linux'
+        shell: bash
+        run: nix develop . --no-update-lock-file --command python3 tests/test_workflow_step_refs.py
+
+      - name: Verify the native ARM64 corpus census expects the declared corpus
+        if: matrix.os == 'linux'
+        shell: bash
+        run: nix develop . --no-update-lock-file --command python3 tests/test_native_arm_corpus_census.py
+
+      - name: Verify Windows x64 takes Nim from the reprobuild nim package
+        # In the dev shell: the test runs the bind script's profile check under
+        # pwsh, which the runner image does not carry.
+        if: matrix.os == 'linux'
+        shell: bash
+        run: nix develop . --no-update-lock-file --command python3 tests/test_windows_nim_from_package.py
 
       - name: Provision the owning native Windows x64 SDK
         if: runner.os == 'Windows' && matrix.arch == 'x64'
@@ -256,7 +329,7 @@ jobs:
 
       - name: Refresh authentication before repro build
         if: runner.os != 'Windows'
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
+        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@24155c68b2084a6fc60767c203e3d1d8505198ca
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
@@ -265,11 +338,11 @@ jobs:
       - name: repro build
         # Build the owning complete 39-module terminal corpus.
         working-directory: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'native-owning-source' || '.' }}
-        run: ${{ runner.os != 'Windows' && 'nix develop . --no-update-lock-file --command repro build --tool-provisioning=path' || format('dev-exec repro build {0}', matrix.arch == 'arm64' && '--tool-provisioning=path' || '') }}
+        run: ${{ runner.os != 'Windows' && 'nix develop . --no-update-lock-file --command repro build --tool-provisioning=path' || format('dev-exec repro build {0}', matrix.arch == 'arm64' && '--tool-provisioning=path --tool-provisioning-for=nim=path' || '') }}
 
       - name: Refresh authentication before repro test
         if: runner.os != 'Windows'
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
+        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@24155c68b2084a6fc60767c203e3d1d8505198ca
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
@@ -278,19 +351,17 @@ jobs:
       - name: repro test
         # Materialises the `test` collection.
         working-directory: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'native-owning-source' || '.' }}
-        run: ${{ runner.os != 'Windows' && 'nix develop . --no-update-lock-file --command repro test --tool-provisioning=path' || format('dev-exec repro test {0}', matrix.arch == 'arm64' && '--tool-provisioning=path' || '') }}
+        run: ${{ runner.os != 'Windows' && 'nix develop . --no-update-lock-file --command repro test --tool-provisioning=path' || format('dev-exec repro test {0}', matrix.arch == 'arm64' && '--tool-provisioning=path --tool-provisioning-for=nim=path' || '') }}
 
       - name: Bind the action-selected native Windows Nim
-        # Kept after the `just` cross-checks were removed: besides binding the
-        # selected Nim, this step refuses a Windows Nim whose identity is not
-        # one of the reviewed digests recorded in the script. Retiring that
-        # gate is a separate, human decision.
+        # Refuses any Windows x64 Nim that is not the reprobuild `nim`
+        # package's pinned tarball (archive sha256, URL, lock identity,
+        # nim.exe digest, the prefix's cache identity record, and every
+        # bin/config/lib member against a fresh download of the pinned zip).
+        # It appends that prefix's bin to GITHUB_PATH for later steps.
         if: runner.os == 'Windows' && runner.arch == 'X64'
         shell: pwsh
         working-directory: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'native-owning-source' || '.' }}
-        env:
-          REPRO_COMMIT: ${{ steps.dev-env.outputs.repro-commit }}
-          REPRO_ORIGIN: ${{ steps.dev-env.outputs.repro-origin }}
         run: ./.github/scripts/bind-selected-native-nim.ps1
 
       # `just build` / `just test` are `repro build` / `repro test`, the two

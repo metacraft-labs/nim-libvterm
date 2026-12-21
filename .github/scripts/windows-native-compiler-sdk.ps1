@@ -28,6 +28,21 @@ $reviewedToolchainSources = @{
     'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
     'toolchain-versions.env' = '1f2fcb73e2704e78ed150c6703fa99ce4a386ebb78205f74678065da783ace92'
   }
+  # 37a109c4 (v0.2.36). Reviewed 2026-11-27 by the agents-to-dev-2026-11-27
+  # promotion: `git diff d1bf1f06 37a109c4 -- windows/` touches only
+  # windows/tests/HttpsDownloadFixture.cs, so the three files are
+  # byte-identical to the d1bf1f06 entry (same blob ids); toolchain-utils.ps1
+  # was re-read (function definitions and one constant at top level, nothing
+  # that runs on dot-sourcing), ensure-gcc.ps1 was re-read, and
+  # toolchain-versions.env still pins WinLibs GCC 16.1.0
+  # (16.1.0posix-14.0.0-ucrt-r2, sha256 78eff1e2...). The values below are the
+  # sha256 of the files raw.githubusercontent.com serves at 37a109c4, computed
+  # from those bytes, not copied from the entry above.
+  '37a109c4e1cf650e6eb79b11d9fadf6e49e64614' = [ordered]@{
+    'toolchain-utils.ps1' = '48fe021dfdd7fe16de7d9f9ea74a65f69fe5a67a01b9a9fce31638edcf52e6b2'
+    'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
+    'toolchain-versions.env' = '1f2fcb73e2704e78ed150c6703fa99ce4a386ebb78205f74678065da783ace92'
+  }
   # e6c41d0a (v0.2.38). The ct-review agent (an automated agent review, not a
   # human one) read windows/toolchain-utils.ps1, windows/ensure-gcc.ps1 and
   # windows/toolchain-versions.env in full at this commit on 2026-11-29, and
@@ -150,6 +165,17 @@ $reviewedToolchainSources = @{
   # files have the same git blobs at both commits (48a3c7f1, fd8d61fe,
   # d069e901) and nothing under windows/ changes in 2075be95..7925def1.
   '7925def1228c7e617739424128fcfb6afc125a5f' = [ordered]@{
+    'toolchain-utils.ps1' = 'ce7d25f4f564afbfd8a111167e2ca39596792805fd5ee3ca6bd91b3de6bd6e76'
+    'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
+    'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
+  }
+  # 59bfc5b7 (v0.2.38): carried forward from reviewed rev 7925def1,
+  # byte-identical (verified by the promotion's implementation sub-agent,
+  # an automated agent review, 2026-12-16). The three files have the same
+  # git blobs at both commits (48a3c7f1, fd8d61fe, d069e901), nothing under
+  # windows/ changes in 7925def1..59bfc5b7, and the raw.githubusercontent
+  # bytes at 59bfc5b7 hash to the values below.
+  '59bfc5b74efd5fcc373a90f371a210c67c36664f' = [ordered]@{
     'toolchain-utils.ps1' = 'ce7d25f4f564afbfd8a111167e2ca39596792805fd5ee3ca6bd91b3de6bd6e76'
     'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
     'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
