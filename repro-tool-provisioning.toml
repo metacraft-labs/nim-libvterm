@@ -1,0 +1,19 @@
+# Per-tool provisioning overrides for nim-libvterm (reprobuild-pm
+# spec/Per-Tool-Provisioning-Overrides.md §4.1; read by reprobuild's
+# `readProjectToolProvisioningOverrides`). The file may hold `schema` and
+# `[tool-provisioning.overrides]` only.
+#
+# Windows x64 takes Nim from the reprobuild `nim` package's pinned tarball
+# arm (repro.nim imports that package on Windows) instead of the first
+# nim.exe on PATH. Every other tool, and every other platform, keeps the
+# recipe's `defaultToolProvisioning "path"`.
+#
+# The platform is the engine's host. The Windows ARM64 leg runs an x64
+# engine under emulation, which also reads `x86_64-windows`, so that leg
+# passes `--tool-provisioning-for=nim=path`, which outranks this file.
+# tests/test_windows_nim_from_package.py checks this file, the Windows
+# import in repro.nim and that ARM64 flag.
+schema = "reprobuild.project.tool-provisioning.v1"
+
+[tool-provisioning.overrides.x86_64-windows]
+nim = "tarball"

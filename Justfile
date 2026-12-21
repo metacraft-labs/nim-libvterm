@@ -2,10 +2,12 @@
 ##
 ## Recipe taxonomy:
 ##   * Top-level aggregates: `build`, `test`, `lint`, `format` / `fmt`.
-##   * `test` runs the *default* matrix point (orc + release + threads:on)
-##     for fast iteration. The full charter matrix lives under `test-all`
-##     and the per-axis recipes (`test-arc`, `test-asan`, etc.) -- those
-##     are what CI invokes per matrix cell.
+##   * `build` and `test` are `repro build` and `repro test`: the graph in
+##     `repro.nim` compiles and runs every test file in the three `test-orc`
+##     modes (orc + threads:on with -d:release, -d:debug, -d:danger). The
+##     full charter matrix lives under `test-all` and the per-axis recipes
+##     (`test-orc`, `test-arc`, `test-asan`, etc.), which call `nim`
+##     directly -- those are what CI invokes per matrix cell.
 ##   * Hermetic flags (`--skipParentCfg --skipUserCfg`) are baked into
 ##     `nim-flags` so every invocation gets the same isolation.
 ##   * `--skipParentCfg` also switches off the repo-root `config.nims`, which
@@ -38,24 +40,25 @@ nim-flags := "--skipParentCfg --skipUserCfg --styleCheck:usages --styleCheck:err
 # in bash recipes.)
 nimcache := ".nimcache"
 
-# The ordered list of test files. Adding a new test_*.nim here gates it
-# on CI.
-tests := "tests/test_libvterm_basic_hello.nim tests/test_libvterm_csi_cursor_move.nim tests/test_libvterm_sgr_color_full_palette.nim tests/test_libvterm_resize_round_trip.nim tests/test_libvterm_alternate_screen.nim tests/test_osc7_cwd.nim tests/test_osc8_hyperlink.nim tests/test_osc9_notification.nim tests/test_dec_2026_synchronized_output.nim tests/test_csi_t_window_ops.nim tests/test_kitty_keyboard.nim tests/test_modify_other_keys.nim tests/test_mouse_protocol.nim tests/test_mouse_tracking.nim tests/test_state_mirror_pull_after_push.nim tests/test_image_registry.nim tests/test_decode_kitty_rgba.nim tests/test_decode_sixel.nim tests/test_decode_sixel_hls.nim tests/test_decode_iterm2.nim tests/test_decode_png_rgba.nim tests/test_decode_png_rgb.nim tests/test_decode_png_invalid.nim tests/test_decode_jpeg_rgba.nim tests/test_decode_gif_rgba.nim tests/test_dcs_sixel_ingest.nim tests/test_apc_kitty_ingest.nim tests/test_apc_kitty_png_defer.nim tests/test_kitty_png_ingest.nim tests/test_iterm2_png_decode.nim tests/test_iterm2_jpeg_decode.nim tests/test_iterm2_gif_decode.nim tests/test_sgr_extended_underline.nim tests/test_sgr_underline_color.nim tests/test_wide_glyph_continuation_cell.nim tests/test_utf8_split_across_feeds.nim tests/test_replies_to_queries.nim tests/test_api_invariants.nim tests/test_gc_traced_inner_block.nim tests/test_no_leaks.nim tests/test_nimcache_is_worktree_local.nim"
+# The ordered list of test files the direct `nim` recipes below run. A new
+# test_*.nim goes here AND in `repro.nim`, which is what `just test` runs.
+tests := "tests/test_libvterm_basic_hello.nim tests/test_libvterm_csi_cursor_move.nim tests/test_libvterm_sgr_color_full_palette.nim tests/test_libvterm_resize_round_trip.nim tests/test_libvterm_alternate_screen.nim tests/test_osc7_cwd.nim tests/test_osc8_hyperlink.nim tests/test_osc9_notification.nim tests/test_dec_2026_synchronized_output.nim tests/test_csi_t_window_ops.nim tests/test_kitty_keyboard.nim tests/test_modify_other_keys.nim tests/test_mouse_protocol.nim tests/test_mouse_tracking.nim tests/test_state_mirror_pull_after_push.nim tests/test_image_registry.nim tests/test_decode_kitty_rgba.nim tests/test_decode_sixel.nim tests/test_decode_sixel_hls.nim tests/test_decode_iterm2.nim tests/test_decode_png_rgba.nim tests/test_decode_png_rgb.nim tests/test_decode_png_invalid.nim tests/test_decode_jpeg_rgba.nim tests/test_decode_gif_rgba.nim tests/test_dcs_sixel_ingest.nim tests/test_apc_kitty_ingest.nim tests/test_apc_kitty_png_defer.nim tests/test_kitty_png_ingest.nim tests/test_iterm2_png_decode.nim tests/test_iterm2_jpeg_decode.nim tests/test_iterm2_gif_decode.nim tests/test_graphics_overlay_upgrades.nim tests/test_sgr_extended_underline.nim tests/test_sgr_underline_color.nim tests/test_wide_glyph_continuation_cell.nim tests/test_utf8_split_across_feeds.nim tests/test_sgr_split_across_feeds.nim tests/test_replies_to_queries.nim tests/test_one_nim_contributor_per_platform.nim tests/test_api_invariants.nim tests/test_gc_traced_inner_block.nim tests/test_no_leaks.nim tests/test_nimcache_is_worktree_local.nim"
 
 # --- Default targets (per repo-requirements.md) ---
 
-# Build: compile every test file as a sanity check (no run).
+# Build: the repro graph. This library has no product binary, so a bare
+# `repro build` builds what its graph declares outside the `test` collection:
+# every test binary, in each of the three `test-orc` modes (release, debug,
+# danger). The graph is `repro.nim`.
 build:
-    @mkdir -p test-logs
-    @for t in {{tests}}; do \
-      echo "Building $t"; \
-      nim c {{nim-flags}} {{src-paths}} --mm:orc -d:release --threads:on \
-          --nimcache:{{nimcache}}/$(dirname $t)/$(basename $t .nim)_r \
-          -o:test-logs/$(basename $t .nim) $t 2>&1 | tee -a test-logs/build.log; \
-    done
+    repro build
 
-# Test: run the default matrix point (orc + release + threads:on).
-test: test-orc
+# Test: the repro graph's `test` collection, which compiles and runs every
+# test file in the three modes `test-orc` covers (orc + threads:on with
+# -d:release, -d:debug and -d:danger), under the same style gate (config.nims).
+# `test-orc` and the other matrix recipes below still call `nim` directly.
+test:
+    repro test
 
 # Lint: nim check + nixfmt --check.
 lint: lint-nim lint-nix
@@ -234,8 +237,46 @@ bench-quick:
 test-dev-shell:
     bash tests/test_dev_shell_writes_nothing_elsewhere.sh
 
-# Compile each workflow-selected engine's real reader against the shipping lock.
-# Needs an adjacent Reprobuild Git checkout containing the selected revision
-# (or --reprobuild <dir>) and python3.
+# Compile the CI engine's real reader (the fleet Reprobuild pin) against the
+# shipping lock. Needs adjacent metacraft-github-actions (pins/reprobuild.json)
+# and Reprobuild Git checkouts, the latter containing the pinned revision
+# (or --reprobuild <dir>), and python3.
 test-ci-engine-lock:
     python3 tests/test_ci_engine_reads_committed_lock.py
+
+# Check that the native Windows ARM64 runquota policy names no pinned values and
+# that its PowerShell derivation resolves the fleet Reprobuild pin. Needs pwsh,
+# adjacent metacraft-github-actions (pins/reprobuild.json), reprobuild and
+# runquota Git checkouts (or --pin/--revision, --reprobuild/--runquota) and
+# network access for the nim-shm-lease fetch.
+test-native-arm-runquota-policy:
+    python3 tests/test_native_arm_runquota_policy.py
+
+# Check that the Windows ARM64 leg asks setup-dev-env for no job-scoped Git
+# credential and no exported build environment, and that the pinned
+# setup-dev-env revision has both inputs. Needs an adjacent
+# metacraft-github-actions Git checkout.
+test-native-arm-job-env:
+    python3 tests/test_native_arm_job_env.py --actions ../metacraft-github-actions
+
+# Check that every `steps.<id>` reference in the workflows names the id of an
+# earlier step of the same job: GitHub reads an unknown id as ''. The two
+# workflows name their setup-dev-env step differently (dev-env, source_setup),
+# so a step copied between them must change its references. Needs python3 only.
+test-workflow-step-refs:
+    python3 tests/test_workflow_step_refs.py
+
+# Check that the Windows ARM64 corpus census (ci/windows-native-arm-sdk.ps1)
+# expects every module repro.nim declares in every mode, and still requires the
+# original thirty-nine. Needs python3 only.
+test-native-arm-corpus-census:
+    python3 tests/test_native_arm_corpus_census.py
+
+# Check that Windows x64 takes Nim from the reprobuild `nim` package: the
+# Windows import in repro.nim, the x86_64-windows `nim = "tarball"` override in
+# repro-tool-provisioning.toml, the ARM64 leg's `nim=path` flag and the bind
+# script's tarball pin, and runs the bind script's profile check under pwsh
+# (the pinned URL, `cache` and `existing` are accepted as tarballSelectedUrl).
+# Needs python3 (3.11+, for tomllib) and pwsh; run in the dev shell.
+test-windows-nim-from-package:
+    python3 tests/test_windows_nim_from_package.py

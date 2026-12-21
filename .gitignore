@@ -13,3 +13,11 @@ tests/test_*
 # Declared native ARM SDK and held profile are generated and authenticated by CI.
 /build/windows-zlib-sdk/
 /.repro/libvterm-native-arm/
+
+# Outputs the repro graph declares (repro.nim): the test binaries, one per
+# test file and compile mode, and the nimcache each compile owns.
+/build/test-bin/
+/build/nimcache/
+
+# Repro engine state that `just build` / `just test` (repro) write here.
+/.repro/build/

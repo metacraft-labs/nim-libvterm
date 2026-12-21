@@ -3,7 +3,7 @@
 
   inputs = {
     standard-hooks-src = {
-      url = "github:metacraft-labs/devops-modules/a69415adff173f1a1649f3e27360fe10c53af3c8";
+      url = "github:metacraft-labs/devops-modules/cfdc99a361623131404e7c79a657d74a614125b9";
       flake = false;
     };
     nixos-modules.url = "github:metacraft-labs/devops-modules";
@@ -138,6 +138,9 @@
               ++ [
                 pkgs.pre-commit
                 pkgs.python3
+                # tests/test_native_arm_runquota_policy.py runs the native
+                # Windows ARM64 runquota derivation functions under pwsh.
+                pkgs.powershell
               ]
               ++ preCommit.enabledPackages
               ++ pkgs.lib.optionals pkgs.stdenv.isLinux [
