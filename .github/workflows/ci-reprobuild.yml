@@ -21,8 +21,21 @@ on:
     branches: [main, dev, stable]
 
 jobs:
+  # macOS arm64: temporary exception, runs on GitHub's hosted runner.
+  # Owner: promotions. Follow-up: the leg returns to our own runners when
+  # their capacity is back.
+  choose-macos:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
+    with:
+      preferred: macos-26
+      fallback: '["self-hosted","macos","arm64"]'
+
   reprobuild:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: choose-macos
     name: ${{ matrix.os }}-${{ matrix.arch }} — repro build/test
     strategy:
       fail-fast: false
@@ -40,7 +53,7 @@ jobs:
           - os: windows
             arch: arm64
             runner: [self-hosted, windows, arm64]
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ contains(matrix.runner, 'macos') && fromJSON(needs.choose-macos.outputs.runs_on) || matrix.runner }}
     # setup-dev-env selects Nix tool provisioning on NixOS runners unless the
     # caller has already set REPRO_TOOL_PROVISIONING. This project declares
     # `path` (defaultToolProvisioning) and CI builds and tests with it: the
@@ -371,8 +384,9 @@ jobs:
   # reads is public (this repository, the flake inputs, and the Reprobuild
   # engine and runquota sources it builds from), so no secret reaches the
   # hosted runner. setup-nix and setup-dev-env run at the matrix legs'
-  # revision, without a token. The other legs stay in the matrix above, on our
-  # own runners.
+  # revision, without a token. The other legs stay in the matrix above: Linux
+  # x64 and Windows on our own runners, macOS arm64 on the runner choose-macos
+  # names.
   choose-linux-arm64:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     permissions:
