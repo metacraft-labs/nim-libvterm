@@ -60,28 +60,11 @@ jobs:
           # Retain bounded ancestry for the committed root lock revision.
           fetch-depth: 32
 
-      # Mint a GitHub App installation token via the CI Token Provider
-      # app so the reprobuild flake/sibling steps can clone private
-      # metacraft-labs repos (codetracer-native-recorder, runquota,
-      # repo-workspaces, etc.).  GitHub free plan restricts org-level
-      # secrets with visibility ALL from being readable in private repos,
-      # so we mint per-run tokens from the app secrets stored at repo
-      # level (CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY).
-      # Minted before the sibling clones so the workspace-lock manifest
-      # checkout (private metacraft-manifests) can authenticate.
-      - name: Mint installation token for cross-repo sibling clones
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
+      # setup-nix and setup-dev-env get no GitHub token: the flake inputs, the
+      # Reprobuild engine and every source it is built from are public.
       - name: Install Nix for the declared Unix shell
         if: runner.os != 'Windows'
-        uses: metacraft-labs/metacraft-github-actions/setup-nix@24155c68b2084a6fc60767c203e3d1d8505198ca
-        with:
-          gh-token: ${{ steps.ci_token.outputs.token }}
+        uses: metacraft-labs/metacraft-github-actions/setup-nix@34504b1dd1d8f5d67dee2c3c24026960e754d591
 
       - name: Expose the declared non-SIP Bash
         if: runner.os != 'Windows'
@@ -99,7 +82,7 @@ jobs:
       - name: Setup dev env (reprobuild flavor)
         # Source mode supplies the verified CLI and staged Nix helper.
         id: dev-env
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@24155c68b2084a6fc60767c203e3d1d8505198ca
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@34504b1dd1d8f5d67dee2c3c24026960e754d591
         env:
           WINDOWS_DIY_ARCH_OVERRIDE: ${{ runner.os == 'Windows' && runner.arch == 'ARM64' && 'x64' || '' }}
         with:
@@ -118,12 +101,9 @@ jobs:
           # committed repro-tool-provisioning.toml overrides `nim` to the
           # reprobuild `nim` package's pinned tarball arm on x86_64-windows,
           # so the Nim follows that package declaration, not the engine pin.
-          gh-token: ${{ steps.ci_token.outputs.token }}
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          app-private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           # The native Windows ARM64 steps below refuse inherited Git runtime
-          # configuration and an inherited RunQuota or toolchain, so on that leg
-          # setup-dev-env installs no job-scoped Git credential and keeps the
+          # configuration and an inherited RunQuota or toolchain. setup-dev-env
+          # installs no Git credential on any leg, and on that leg it keeps the
           # x64 source build's environment out of later steps. Every leg
           # builds the engine from its pinned commit, as dev did. The ARM64
           # leg depends on it: ci/native-arm-runquota.ps1 drives repro from
@@ -311,26 +291,10 @@ jobs:
         working-directory: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'native-owning-source' || '.' }}
         run: dev-exec powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .github/scripts/windows-native-provenance.ps1
 
-      - name: Refresh authentication before repro build
-        if: runner.os != 'Windows'
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@24155c68b2084a6fc60767c203e3d1d8505198ca
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: repro build
         # Build the owning complete 39-module terminal corpus.
         working-directory: ${{ runner.os == 'Windows' && matrix.arch == 'arm64' && 'native-owning-source' || '.' }}
         run: ${{ runner.os != 'Windows' && 'nix develop . --no-update-lock-file --command repro build --tool-provisioning=path' || format('dev-exec repro build {0}', matrix.arch == 'arm64' && '--tool-provisioning=path --tool-provisioning-for=nim=path' || '') }}
-
-      - name: Refresh authentication before repro test
-        if: runner.os != 'Windows'
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@24155c68b2084a6fc60767c203e3d1d8505198ca
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
 
       - name: repro test
         # Materialises the `test` collection.
@@ -405,11 +369,10 @@ jobs:
   # runner, chosen by the shared runner selection (a public repository always
   # gets the hosted runner there). The job names no secret: everything it
   # reads is public (this repository, the flake inputs, and the Reprobuild
-  # engine and runquota sources it builds from), so neither the App key nor
-  # any other secret reaches the hosted runner. setup-nix and setup-dev-env
-  # run at the matrix legs' revision with the job's read-only token, which
-  # reads nothing that is not public. The other legs stay in the matrix
-  # above, on our own runners.
+  # engine and runquota sources it builds from), so no secret reaches the
+  # hosted runner. setup-nix and setup-dev-env run at the matrix legs'
+  # revision, without a token. The other legs stay in the matrix above, on our
+  # own runners.
   choose-linux-arm64:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     permissions:
@@ -438,9 +401,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Nix for the declared Unix shell (Linux arm64)
-        uses: metacraft-labs/metacraft-github-actions/setup-nix@24155c68b2084a6fc60767c203e3d1d8505198ca
-        with:
-          gh-token: ${{ github.token }}
+        uses: metacraft-labs/metacraft-github-actions/setup-nix@34504b1dd1d8f5d67dee2c3c24026960e754d591
 
       - name: Expose the declared non-SIP Bash (Linux arm64)
         run: |
@@ -456,14 +417,13 @@ jobs:
 
       - name: Setup dev env (reprobuild flavor, Linux arm64)
         id: arm_setup
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@24155c68b2084a6fc60767c203e3d1d8505198ca
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@34504b1dd1d8f5d67dee2c3c24026960e754d591
         with:
           env-flavor: reprobuild
           # The same revision as the matrix legs, so every leg runs one
-          # engine. The token is the job's own read-only token: the engine is
-          # built from its pinned commit, a public repository (there is no
-          # prebuilt Linux arm64 engine), and no Git credential is kept.
-          gh-token: ${{ github.token }}
+          # engine. No token is passed: the engine is built from its pinned
+          # commit, a public repository (there is no prebuilt Linux arm64
+          # engine).
           git-access: none
           export-build-env: 'true'
           repro-from-source: "true"
