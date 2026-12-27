@@ -191,6 +191,16 @@ $reviewedToolchainSources = @{
     'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
     'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
   }
+  # f1c24c41 (v0.2.38): carried forward from reviewed rev b2b722ef,
+  # byte-identical (checked by an automated review, 2026-12-27). b2b722ef is
+  # an ancestor of f1c24c41, the whole windows/ directory has the same git
+  # tree at both commits, and the raw.githubusercontent bytes of the three
+  # files at f1c24c41 hash to the values below.
+  'f1c24c41522dd38686986afa07ae3935d246eb3b' = [ordered]@{
+    'toolchain-utils.ps1' = 'ce7d25f4f564afbfd8a111167e2ca39596792805fd5ee3ca6bd91b3de6bd6e76'
+    'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
+    'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
+  }
 }
 if ($env:REPRO_ORIGIN -ne 'pin') {
   throw "The native SDK sources follow the fleet Reprobuild pin; setup-dev-env reported origin '$($env:REPRO_ORIGIN)'."
